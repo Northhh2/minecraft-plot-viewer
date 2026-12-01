@@ -125,6 +125,7 @@ the agent POSTs them to `/api/sync/command-results`. **Game side**: `GovernmentB
 | `citizen.update` | `civic.citizens` | `{identityNumber, photoUrl?, profession?}` (omitted = unchanged, `""` = clear; `photoUrl` must be http(s), max 256; `profession` max 64) | the clerk (`gov.citizens`); target must be a citizen; notes/tags are game-only and untouched |
 | `council.role` | `civic.council` | `{identityNumber, role: chairman\|radny\|none}` | the clerk |
 | `codex.edit` | `civic.codex` | `{code: civil\|criminal\|construction, action: add\|modify\|repeal, id?, content?}` (`id` for modify/repeal, `content` ≤1000 chars for add/modify) | the council member; game checks `gov.council`. Writes straight into the effective codex (no session), bumps its version, `CodexRegistry.applyDirect` |
+| `document.revoke` | `civic.documents` | `{id, reason?}` | the clerk (`gov.documents`) |
 
 `legalForm` is a `LegalForm` name of GovernmentBP (no `CITY_TREASURY`). The game should also re-check that `actorIdentity` really holds the clerk
 rights (e.g. owns a licensed CIVIC install) if it wants the portal's permissions to be advisory only.
@@ -134,6 +135,16 @@ The city export's `citizens[]` carries `profession` and `photoUrl` (null when em
 Views read the normal city export: pending citizenship applications are citizens with `status: 1`; the company application queue is read from an
 optional `companyQueue: [{id, name, legalForm, applicant}]` in the city export (until the game exports it the section says so).
 Existing deployments: run `schema.sql` once (adds `game_commands`).
+
+### Documents (`civic.documents`, PAL "Moje dokumenty")
+Documents in the game are **printed books**. Each one carries a hidden marker; a clerk with `gov.documents` signs it ("Sign Document", the book must be in hand), which
+creates a signature record in the `nb_docsig_*` scoreboards (type, subject identity, issued/expires day, revoked). The portal only sees that **registry**:
+- game -> portal: the city export has `documents: [{id, docType, subject, issuedDay, expiresDay, revoked}]` (newest 500, built by `registry/sync/DocumentExport.ts`).
+  `POST /api/sync/city` stores it in meta `game_documents` and it is stripped from the public `GET /api/city`. `GET /api/me/documents` (signed in) returns the
+  viewer's own documents, or all of them for holders of `civic.documents` (`all: true`). `docType` is `passport`, `drivers_license` or `citizenship`.
+- portal -> game: **`document.revoke`** (works remotely by signature id, same effect as the clerk app revoking a replaced passport).
+- **Not possible from the portal** (needs the physical book in a player's hand in the game): signing a pending document, validating a book, printing/issuing a new one.
+  Documents printed but not yet signed are not in the registry (they exist only as a marker inside the book). The UI says so.
 
 ## Metro (TransportationBP)
 Tracks and platforms only exist in the game, so the portal shows the metro but never creates lines or stations. The format is

@@ -84,6 +84,7 @@ function describe(c) {
         case 'company.update': return `Firma #${p.number}: forma → ${LEGAL_FORMS[p.legalForm] ?? p.legalForm}`;
         case 'company.delete': return `Usunięcie firmy #${p.number}`;
         case 'company.member': return `Firma #${p.number}: ${{ owner: 'właściciel', employee: 'pracownik', remove: 'usunięcie członka' }[p.role]} — obywatel #${p.identityNumber}`;
+        case 'document.revoke': return `Unieważnienie dokumentu ${p.id}`;
         case 'council.role': return `Rada: obywatel #${p.identityNumber} → ${{ chairman: 'przewodniczący', radny: 'radny', none: 'bez roli' }[p.role]}`;
         case 'codex.edit': return `${CODEX_NAMES[p.code] ?? p.code}: ${{ add: 'nowy paragraf', modify: `zmiana §${p.id}`, repeal: `uchylenie §${p.id}` }[p.action]}${p.content ? ` — ${p.content.slice(0, 60)}` : ''}`;
         case 'citizen.update': return `Profil obywatela #${p.identityNumber}:${p.profession !== undefined ? ` zawód → „${p.profession || '—'}”` : ''}${p.photoUrl !== undefined ? ` zdjęcie → ${p.photoUrl ? 'nowy adres' : 'usunięte'}` : ''}`;
@@ -133,6 +134,43 @@ async function loadLicenses(box, all) {
     } catch { box.replaceChildren(empty('Nie udało się pobrać licencji.')); }
 }
 
+// ─── documents (game: printed books with a signature record; the portal sees the registry, not the books) ───
+
+const DOC_TYPES = { passport: 'Paszport', drivers_license: 'Prawo jazdy', citizenship: 'Zaświadczenie o obywatelstwie' };
+const docState = d => d.revoked ? ['unieważniony', 'text-red-300'] : d.expiresDay !== null && d.expiresDay < (docsDay ?? -1) ? ['wygasł', 'text-gray-400'] : ['ważny', 'text-green-300'];
+let docsDay = null;
+
+/** Async box: fills itself from GET /api/me/documents. `official` = CIVIC registry (search + revoke), otherwise the citizen's own list. */
+function documentsBox(official) {
+    const box = el('div', {}, empty('Wczytywanie…'));
+    const draw = async (filter = '') => {
+        let data;
+        try { data = await api('GET', '/api/me/documents'); } catch { box.replaceChildren(empty('Nie udało się pobrać dokumentów.')); return; }
+        docsDay = data.day;
+        if (!data.exported) { box.replaceChildren(empty('Gra jeszcze nie wyeksportowała rejestru dokumentów.')); return; }
+        const q = filter.toLowerCase();
+        const list = (official ? data.documents : data.documents.filter(d => d.subject === myIdentity()))
+            .filter(d => !q || `${d.id} ${DOC_TYPES[d.docType] ?? d.docType} ${d.subject}`.toLowerCase().includes(q))
+            .sort((a, b) => b.issuedDay - a.issuedDay);
+        const rows = list.slice(0, 100).map(d => {
+            const [label, cls] = docState(d);
+            return el('div', { class: 'flex items-center justify-between bg-gray-700 rounded-md px-3 py-2 mb-1 text-sm' },
+                el('span', {}, el('b', {}, DOC_TYPES[d.docType] ?? d.docType), official ? ` — obywatel #${d.subject}` : '',
+                    el('span', { class: 'text-xs text-gray-400' }, ` · wydany: dzień ${d.issuedDay + 1}${d.expiresDay !== null ? `, ważny do dnia ${d.expiresDay + 1}` : ''} · nr ${d.id}`), ' ', el('span', { class: cls }, label)),
+                official && !d.revoked ? el('button', { class: BTN_BAD, onclick: async () => { const v = await ask(`Unieważnić dokument ${DOC_TYPES[d.docType] ?? d.docType} (obywatel #${d.subject})?`, [{ name: 'reason', label: 'Powód (opcjonalnie)', type: 'text' }]); if (v) send('document.revoke', { id: d.id, reason: v.reason || undefined }); } }, 'Unieważnij') : null);
+        });
+        box.replaceChildren(
+            official ? el('input', { class: INPUT + ' w-full mb-2', type: 'search', placeholder: 'Szukaj: numer dokumentu, typ, numer obywatela', value: filter, oninput: e => draw(e.target.value) }) : null,
+            list.length === 0 ? empty(official ? 'Brak dokumentów.' : 'Gra nie ma zapisanych dla Ciebie podpisanych dokumentów.') : rows,
+            list.length > 100 ? empty(`Pokazano 100 z ${list.length}. Zawęź wyszukiwanie.`) : null);
+        if (filter) box.querySelector('input')?.focus();
+    };
+    draw();
+    return box;
+}
+
+const DOC_NOTE = 'Dokumenty są fizycznymi książkami w grze. Portal pokazuje rejestr podpisów. Podpisanie i sprawdzenie książki wymaga trzymania jej w ręku w grze, więc nie da się tego zrobić z portalu. Unieważnienie działa zdalnie.';
+
 // ─── PAL: my affairs ─────────────────────────────────────────────────────────────
 
 const CITIZEN_STATUS = ['brak', 'wniosek złożony', 'obywatel', 'wniosek odrzucony'];
@@ -156,7 +194,8 @@ export function renderMine(doc) {
         } }, 'Załóż firmę'));
     const licenseBox = el('div');
     loadLicenses(licenseBox, false);
-    return [flash, citizenship, section('Licencje', licenseBox), companies, commandsSection()];
+    const documents = section('Moje dokumenty', el('p', { class: 'text-xs text-gray-400 mb-2' }, DOC_NOTE), documentsBox(false));
+    return [flash, citizenship, section('Licencje', licenseBox), companies, documents, commandsSection()];
 }
 
 // ─── CIVIC: official ─────────────────────────────────────────────────────────────
@@ -212,6 +251,7 @@ export function renderCivic(doc) {
         const box = el('div');
         loadLicenses(box, true);
         parts.push(section('Prawa jazdy obywateli', box));
+        parts.push(section('Rejestr dokumentów', el('p', { class: 'text-xs text-gray-400 mb-2' }, DOC_NOTE), documentsBox(true)));
     }
 
     if (hasPerm('civic.codex')) {

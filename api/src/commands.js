@@ -56,6 +56,10 @@ export const COMMANDS = {
         if (out.photoUrl === undefined && out.profession === undefined) throw bad('photoUrl');
         return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined));
     } },
+    'document.revoke': { perm: 'civic.documents', label: 'Unieważnienie dokumentu', clean: p => {
+        if (typeof p.id !== 'string' || !/^[A-Za-z0-9]{1,64}$/.test(p.id)) throw bad('id');
+        return { id: p.id, reason: text(p.reason, 'reason', 120, false) };
+    } },
     'council.role': { perm: 'civic.council', label: 'Rola w Radzie', clean: p => ({ identityNumber: int(p.identityNumber, 'identityNumber'), role: oneOf(p.role, ['chairman', 'radny', 'none'], 'role') }) }
 };
 

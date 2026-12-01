@@ -31,7 +31,7 @@ export const PERMISSIONS = [
     { key: 'civic.citizens', game: 'gov.citizens', app: 'CIVIC', live: true, label: 'Rejestr obywateli', description: 'Edycja profili obywateli (zdjęcie, zawód). Dodawanie ręczne tylko w grze.' },
     { key: 'civic.company_queue', game: 'gov.citizens', app: 'CIVIC', live: true, label: 'Wnioski o rejestrację firm', description: 'Kolejka rejestracji firm.' },
     { key: 'civic.companies', game: 'gov.citizens', app: 'CIVIC', live: true, label: 'Rejestr firm', description: 'Forma prawna, członkowie, usuwanie firm.' },
-    { key: 'civic.documents', game: 'gov.documents', app: 'CIVIC', live: false, label: 'Dokumenty', description: 'Paszporty, prawa jazdy, podpisywanie i weryfikacja dokumentów (w grze wymaga skanera).' },
+    { key: 'civic.documents', game: 'gov.documents', app: 'CIVIC', live: true, label: 'Dokumenty', description: 'Rejestr podpisanych dokumentów (paszporty, prawa jazdy, zaświadczenia) i ich unieważnianie. Podpisanie i weryfikacja wymagają dokumentu fizycznie w ręku w grze.' },
     { key: 'civic.council', game: 'gov.council', app: 'CIVIC', live: true, label: 'Role w Radzie', description: 'Przewodniczący i radni.' },
     { key: 'civic.codex', game: 'gov.council', app: 'CIVIC', live: true, label: 'Kodeksy', description: 'Kodeksy i historia wniosków Rady.' },
     { key: 'civic.announcements', game: 'gov.psa', app: 'CIVIC', live: false, label: 'Ogłoszenia (PSA)', description: 'Zarządzanie ogłoszeniami miejskimi.' },

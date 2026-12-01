@@ -12,6 +12,7 @@ import { sha256Hex, timingSafeEqual } from './auth.js';
 import { buildExport, importDoc } from './exchange.js';
 import { buildOutbox, receiveGameDelta, receiveResult, resetDelta } from './delta.js';
 import { buildUpdates, importMetroSnapshot } from './metro.js';
+import { can } from './permissions.js';
 
 async function authorized(env, request) {
     const given = (request.headers.get('Authorization') ?? '').replace(/^Bearer /, '');
@@ -81,6 +82,8 @@ export async function syncCity(env, request, body) {
 
     // The game's permission positions drive the portal's permissions (see permissions.js); kept apart so a login does not parse the whole city document.
     if (Array.isArray(doc.govPositions)) await setMeta(env.DB, 'game_positions', JSON.stringify(doc.govPositions));
+    // Signed documents (passports, licences, ...) are personal data: stored apart from the public snapshot, served only through readMyDocuments.
+    if (Array.isArray(doc.documents)) await setMeta(env.DB, 'game_documents', JSON.stringify(cleanDocuments(doc.documents)));
     await env.DB.prepare(`INSERT INTO city_snapshot (id, hash, doc, received_at) VALUES (1, ?1, ?2, datetime('now'))
                           ON CONFLICT(id) DO UPDATE SET hash = excluded.hash, doc = excluded.doc, received_at = excluded.received_at`)
         .bind(hash, JSON.stringify(doc)).run();
@@ -160,7 +163,7 @@ async function readCitySnapshot(db) {
 export async function readCity(db) {
     const row = await readCitySnapshot(db);
     if (!row) return { snapshot: null };
-    const { allowance, govPositions, ...doc } = row.doc;
+    const { allowance, govPositions, documents, ...doc } = row.doc;
     if (!Array.isArray(doc.companyQueue)) {
         try { const q = JSON.parse(await getMeta(db, 'company_queue')); if (Array.isArray(q)) doc.companyQueue = q; } catch { /* not exported yet */ }
     }
@@ -183,6 +186,28 @@ export async function readCity(db) {
 }
 
 /** What the signed-in citizen really earns per day per source (never the parameter values). */
+/** Game document registry rows ({ id, docType, subject, issuedDay, expiresDay, revoked }) -> sanitised list. */
+function cleanDocuments(list) {
+    return list.slice(0, 2000)
+        .filter(d => typeof d?.id === 'string' && /^[A-Za-z0-9]{1,64}$/.test(d.id) && Number.isInteger(d.subject))
+        .map(d => ({
+            id: d.id, docType: String(d.docType ?? '').slice(0, 40), subject: d.subject,
+            issuedDay: Number.isInteger(d.issuedDay) ? d.issuedDay : 0,
+            expiresDay: Number.isInteger(d.expiresDay) ? d.expiresDay : null,
+            revoked: d.revoked === true
+        }));
+}
+
+/** The signed documents the viewer may see: their own, or every one for holders of civic.documents. */
+export async function readMyDocuments(db, viewer) {
+    const raw = await getMeta(db, 'game_documents');
+    let list = [];
+    try { list = JSON.parse(raw) ?? []; } catch { /* not exported yet */ }
+    const all = can(viewer, 'civic.documents');
+    const row = await readCitySnapshot(db);
+    return { documents: all ? list : list.filter(d => d.subject === viewer.identityNumber), all, day: row?.doc.day ?? null, exported: raw !== null && raw !== undefined };
+}
+
 export async function readMyAllowance(db, viewer) {
     const row = await readCitySnapshot(db);
     const c = row?.doc.citizens?.find(x => x.identityNumber === viewer.identityNumber);
