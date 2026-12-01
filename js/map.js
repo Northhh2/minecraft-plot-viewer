@@ -113,19 +113,27 @@ function drawMetro() {
     const stations = new Map(metro.stations.map(s => [s.id, s]));
     const showTip = (e, text) => { dom.tooltip.textContent = text; dom.tooltip.classList.remove('hidden'); moveTooltip(e); };
 
+    // A station's point: the middle of its platforms (both sides of a double track collapse into one point on the route).
+    const centreOf = s => {
+        const spots = s.platforms?.length ? s.platforms.map(p => [p[0], p[1]]) : (s.x === null ? [] : [[s.x, s.z]]);
+        if (spots.length === 0) return null;
+        return [spots.reduce((a, p) => a + p[0], 0) / spots.length + 0.5, spots.reduce((a, p) => a + p[1], 0) / spots.length + 0.5];
+    };
+
+    // Each line is ONE track from its first to its last station through the station points (like a transit diagram), whatever the
+    // compiled route in the game looks like; circular lines close the loop.
     for (const line of metro.lines) {
-        const stops = line.stationIds.map(id => stations.get(id)).filter(s => s && s.x !== null);
-        const drawn = line.segments.length > 0;
-        const polylines = drawn ? line.segments : (stops.length > 1 ? [stops.map(s => [s.x, s.z])] : []);
+        const centres = line.stationIds.map(id => stations.get(id)).filter(Boolean).map(centreOf).filter(Boolean);
+        if (line.circular && centres.length > 2) centres.push(centres[0]);
+        const polylines = centres.length > 1 ? [centres] : [];
         const group = make('g', { 'data-line-id': line.id });
 
         for (const pts of polylines) {
             if (pts.length < 2) continue;
-            const points = pts.map(p => `${p[0] + 0.5},${p[1] + 0.5}`).join(' ');
+            const points = pts.map(p => `${p[0]},${p[1]}`).join(' ');
             const visible = make('polyline', {
                 points, fill: 'none', stroke: line.hex, 'stroke-width': 4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
-                'vector-effect': 'non-scaling-stroke', opacity: line.running ? 0.95 : 0.6, 'pointer-events': 'none',
-                ...(drawn ? {} : { 'stroke-dasharray': '8 6' })
+                'vector-effect': 'non-scaling-stroke', opacity: line.running ? 0.95 : 0.6, 'pointer-events': 'none'
             });
             const hit = make('polyline', { points, fill: 'none', stroke: 'transparent', 'stroke-width': 14, 'vector-effect': 'non-scaling-stroke', 'pointer-events': 'stroke', style: 'cursor:pointer' });
             hit.addEventListener('mouseenter', e => showTip(e, `Linia ${line.name}`));
@@ -137,44 +145,40 @@ function drawMetro() {
         layers.metro.append(group);
     }
 
-    // One small marker per station, in the middle of its platforms (so both sides of a double track collapse into one point
-    // lying on the route). A station served by several lines is a transfer: one marker filled with a gradient of the lines' colours.
-    const defs = make('defs');
-    const gradients = new Map();
-    const gradientFor = colors => {
-        const key = colors.join('|');
-        if (!gradients.has(key)) {
-            const id = `metro-grad-${gradients.size}`;
-            const g = make('linearGradient', { id, x1: 0, y1: 0, x2: 1, y2: 1 });
-            colors.forEach((c, i) => g.append(make('stop', { offset: `${(i / (colors.length - 1)) * 100}%`, 'stop-color': c })));
-            defs.append(g);
-            gradients.set(key, id);
-        }
-        return gradients.get(key);
-    };
+    // One marker per station at its point. A station served by several lines is a transfer: a white dot whose ring is split into
+    // equal arcs, one per line colour (no blending).
     const linesOfStation = new Map();
     for (const line of metro.lines) for (const id of line.stationIds) {
         if (!linesOfStation.has(id)) linesOfStation.set(id, []);
         if (!linesOfStation.get(id).includes(line.hex)) linesOfStation.get(id).push(line.hex);
     }
+    const R_STATION = 2.6, R_TRANSFER = 3.4, RING = 3;
     for (const s of metro.stations) {
-        const spots = s.platforms?.length ? s.platforms.map(p => [p[0], p[1]]) : (s.x === null ? [] : [[s.x, s.z]]);
-        if (spots.length === 0) continue;
-        const cx = spots.reduce((a, p) => a + p[0], 0) / spots.length + 0.5;
-        const cz = spots.reduce((a, p) => a + p[1], 0) / spots.length + 0.5;
+        const c = centreOf(s);
+        if (!c) continue;
+        const [cx, cz] = c;
         const colors = linesOfStation.get(s.id) ?? [];
-        const fill = colors.length > 1 ? `url(#${gradientFor(colors)})` : '#ffffff';
+        const transfer = colors.length > 1;
+        const r = transfer ? R_TRANSFER : R_STATION;
         const dot = make('circle', {
-            cx, cy: cz, r: colors.length > 1 ? 2.4 : 1.8, fill, stroke: colors.length === 1 ? colors[0] : '#ffffff',
-            'stroke-width': colors.length > 1 ? 1.5 : 1.2, 'vector-effect': 'non-scaling-stroke', 'data-station-id': s.id, style: 'cursor:pointer'
+            cx, cy: cz, r, fill: '#ffffff', stroke: transfer ? 'none' : (colors[0] ?? '#ffffff'),
+            'stroke-width': 2, 'vector-effect': 'non-scaling-stroke', 'data-station-id': s.id, style: 'cursor:pointer'
         });
         dot.addEventListener('mouseenter', e => showTip(e, s.name));
         dot.addEventListener('mousemove', moveTooltip);
         dot.addEventListener('mouseleave', hideTooltip);
         dot.addEventListener('click', () => { if (!state.isDragging) openNewModal({ type: 'metroStation', data: s.id }); });
         layers.metro.append(dot);
+        if (transfer) {
+            colors.forEach((col, i) => {
+                const a0 = -Math.PI / 2 + (i / colors.length) * 2 * Math.PI, a1 = -Math.PI / 2 + ((i + 1) / colors.length) * 2 * Math.PI;
+                layers.metro.append(make('path', {
+                    d: `M ${cx + r * Math.cos(a0)} ${cz + r * Math.sin(a0)} A ${r} ${r} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${cx + r * Math.cos(a1)} ${cz + r * Math.sin(a1)}`,
+                    fill: 'none', stroke: col, 'stroke-width': RING, 'stroke-linecap': 'butt', 'vector-effect': 'non-scaling-stroke', 'pointer-events': 'none'
+                }));
+            });
+        }
     }
-    layers.metro.prepend(defs);
 
     const legend = document.createElement('div');
     legend.id = 'metro-legend';
