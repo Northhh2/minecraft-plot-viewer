@@ -36,6 +36,10 @@ export const COMMANDS = {
     'company.update': { perm: 'civic.companies', label: 'Zmiana formy prawnej firmy', clean: p => ({ number: int(p.number, 'number'), legalForm: oneOf(p.legalForm, LEGAL_FORMS, 'legalForm') }) },
     'company.delete': { perm: 'civic.companies', label: 'Usunięcie firmy', clean: p => ({ number: int(p.number, 'number') }) },
     'company.member': { perm: 'civic.companies', label: 'Członek firmy', clean: p => ({ number: int(p.number, 'number'), identityNumber: int(p.identityNumber, 'identityNumber'), role: oneOf(p.role, ['owner', 'employee', 'remove'], 'role') }) },
+    'document.revoke': { perm: 'civic.documents', label: 'Unieważnienie dokumentu', clean: p => {
+        if (typeof p.id !== 'string' || !/^[A-Za-z0-9]{1,64}$/.test(p.id)) throw bad('id');
+        return { id: p.id, reason: text(p.reason, 'reason', 120, false) };
+    } },
     'council.role': { perm: 'civic.council', label: 'Rola w Radzie', clean: p => ({ identityNumber: int(p.identityNumber, 'identityNumber'), role: oneOf(p.role, ['chairman', 'radny', 'none'], 'role') }) }
 };
 

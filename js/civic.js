@@ -16,7 +16,7 @@ const ERRORS = {
 };
 
 export const hasPerm = key => !!state.currentUser?.permissions?.includes(key);
-const OFFICIAL = ['civic.citizenship', 'civic.company_queue', 'civic.companies', 'civic.council'];
+const OFFICIAL = ['civic.citizenship', 'civic.company_queue', 'civic.companies', 'civic.council', 'civic.documents'];
 export const isOfficial = () => OFFICIAL.some(hasPerm);
 export const myIdentity = () => Number(state.currentUser?.identifier ?? NaN);
 
@@ -83,6 +83,7 @@ function describe(c) {
         case 'company.update': return `Firma #${p.number}: forma → ${LEGAL_FORMS[p.legalForm] ?? p.legalForm}`;
         case 'company.delete': return `Usunięcie firmy #${p.number}`;
         case 'company.member': return `Firma #${p.number}: ${{ owner: 'właściciel', employee: 'pracownik', remove: 'usunięcie członka' }[p.role]} — obywatel #${p.identityNumber}`;
+        case 'document.revoke': return `Unieważnienie dokumentu ${p.id}`;
         case 'council.role': return `Rada: obywatel #${p.identityNumber} → ${{ chairman: 'przewodniczący', radny: 'radny', none: 'bez roli' }[p.role]}`;
         default: return c.label;
     }
@@ -111,6 +112,43 @@ function commandsSection() {
     return section('Polecenia do gry', el('div', { class: 'flex justify-end mb-1' }, el('button', { class: BTN, onclick: draw }, 'Odśwież')), box);
 }
 
+// ─── documents (game: printed books with a signature record; the portal sees the registry, not the books) ───
+
+const DOC_TYPES = { passport: 'Paszport', drivers_license: 'Prawo jazdy', citizenship: 'Zaświadczenie o obywatelstwie' };
+const docState = d => d.revoked ? ['unieważniony', 'text-red-300'] : d.expiresDay !== null && d.expiresDay < (docsDay ?? -1) ? ['wygasł', 'text-gray-400'] : ['ważny', 'text-green-300'];
+let docsDay = null;
+
+/** Async box: fills itself from GET /api/me/documents. `official` = CIVIC registry (search + revoke), otherwise the citizen's own list. */
+function documentsBox(official) {
+    const box = el('div', {}, empty('Wczytywanie…'));
+    const draw = async (filter = '') => {
+        let data;
+        try { data = await api('GET', '/api/me/documents'); } catch { box.replaceChildren(empty('Nie udało się pobrać dokumentów.')); return; }
+        docsDay = data.day;
+        if (!data.exported) { box.replaceChildren(empty('Gra jeszcze nie wyeksportowała rejestru dokumentów.')); return; }
+        const q = filter.toLowerCase();
+        const list = (official ? data.documents : data.documents.filter(d => d.subject === myIdentity()))
+            .filter(d => !q || `${d.id} ${DOC_TYPES[d.docType] ?? d.docType} ${d.subject}`.toLowerCase().includes(q))
+            .sort((a, b) => b.issuedDay - a.issuedDay);
+        const rows = list.slice(0, 100).map(d => {
+            const [label, cls] = docState(d);
+            return el('div', { class: 'flex items-center justify-between bg-gray-700 rounded-md px-3 py-2 mb-1 text-sm' },
+                el('span', {}, el('b', {}, DOC_TYPES[d.docType] ?? d.docType), official ? ` — obywatel #${d.subject}` : '',
+                    el('span', { class: 'text-xs text-gray-400' }, ` · wydany: dzień ${d.issuedDay + 1}${d.expiresDay !== null ? `, ważny do dnia ${d.expiresDay + 1}` : ''} · nr ${d.id}`), ' ', el('span', { class: cls }, label)),
+                official && !d.revoked ? el('button', { class: BTN_BAD, onclick: async () => { const v = await ask(`Unieważnić dokument ${DOC_TYPES[d.docType] ?? d.docType} (obywatel #${d.subject})?`, [{ name: 'reason', label: 'Powód (opcjonalnie)', type: 'text' }]); if (v) send('document.revoke', { id: d.id, reason: v.reason || undefined }); } }, 'Unieważnij') : null);
+        });
+        box.replaceChildren(
+            official ? el('input', { class: INPUT + ' w-full mb-2', type: 'search', placeholder: 'Szukaj: numer dokumentu, typ, numer obywatela', value: filter, oninput: e => draw(e.target.value) }) : null,
+            list.length === 0 ? empty(official ? 'Brak dokumentów.' : 'Gra nie ma zapisanych dla Ciebie podpisanych dokumentów.') : rows,
+            list.length > 100 ? empty(`Pokazano 100 z ${list.length}. Zawęź wyszukiwanie.`) : null);
+        if (filter) box.querySelector('input')?.focus();
+    };
+    draw();
+    return box;
+}
+
+const DOC_NOTE = 'Dokumenty są fizycznymi książkami w grze. Portal pokazuje rejestr podpisów. Podpisanie i sprawdzenie książki wymaga trzymania jej w ręku w grze, więc nie da się tego zrobić z portalu. Unieważnienie działa zdalnie.';
+
 // ─── PAL: my affairs ─────────────────────────────────────────────────────────────
 
 const CITIZEN_STATUS = ['brak', 'wniosek złożony', 'obywatel', 'wniosek odrzucony'];
@@ -132,7 +170,8 @@ export function renderMine(doc) {
             const v = await ask('Załóż firmę', [{ name: 'name', label: 'Nazwa (max 48 znaków)', type: 'text', max: 48 }, { name: 'legalForm', label: 'Forma prawna', type: 'select', options: names }]);
             if (v?.name) send('company.found', v, 'Wniosek wysłany. Urzędnik rozpatrzy go w grze.');
         } }, 'Załóż firmę'));
-    return [flash, citizenship, companies, commandsSection()];
+    const documents = section('Moje dokumenty', el('p', { class: 'text-xs text-gray-400 mb-2' }, DOC_NOTE), documentsBox(false));
+    return [flash, citizenship, companies, documents, commandsSection()];
 }
 
 // ─── CIVIC: official ─────────────────────────────────────────────────────────────
@@ -182,6 +221,10 @@ export function renderCivic(doc) {
         parts.push(section('Role w Radzie', citizens.filter(c => c.status === 2).map(c => el('div', { class: 'flex items-center justify-between bg-gray-700 rounded-md px-3 py-1 mb-1 text-sm' },
             `${c.name} — ${ROLE[c.councilRole] ?? '—'}`,
             el('button', { class: BTN, onclick: async () => { const v = await ask(`Rola w Radzie: ${c.name}`, [{ name: 'role', label: 'Rola', type: 'select', options: roles }]); if (v) send('council.role', { identityNumber: c.identityNumber, role: v.role }); } }, 'Zmień')))));
+    }
+
+    if (hasPerm('civic.documents')) {
+        parts.push(section('Rejestr dokumentów', el('p', { class: 'text-xs text-gray-400 mb-2' }, DOC_NOTE), documentsBox(true)));
     }
 
     parts.push(commandsSection());
