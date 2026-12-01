@@ -5,7 +5,7 @@ import { handleMetro, readMetro } from './metro.js';
 import { handlePermissions } from './permissions.js';
 import { handleCommands, commandsOutbox, commandsSent, commandResults } from './commands.js';
 import { bumpLandRev } from './delta.js';
-import { syncGuard, syncLand, syncLandDeltaOut, syncLandDeltaIn, syncLandResult, syncCity, syncMetro, syncCompanyQueue, syncNetwork, readNetwork, syncExport, syncMetroExport, readCity, readMyAllowance } from './sync.js';
+import { syncGuard, syncLand, syncLandDeltaOut, syncLandDeltaIn, syncLandResult, syncCity, syncMetro, syncCompanyQueue, syncNetwork, readNetwork, syncExport, syncMetroExport, readCity, readMyAllowance, readLicenses } from './sync.js';
 
 // The front end lives on another origin and authenticates with a bearer token (no cookies),
 // so a wildcard origin is fine: browsers never attach credentials automatically.
@@ -113,6 +113,12 @@ export default {
                     const viewer = await authenticate(env, request);
                     if (!viewer) return json({ error: 'unauthorized' }, 401, { 'Cache-Control': 'no-store' });
                     return json(await readMyAllowance(env.DB, viewer), 200, { 'Cache-Control': 'private, no-store' });
+                }
+
+                case 'GET /api/me/licenses': {
+                    const viewer = await authenticate(env, request);
+                    if (!viewer) return json({ error: 'unauthorized' }, 401, { 'Cache-Control': 'no-store' });
+                    return json(await readLicenses(env.DB, viewer), 200, { 'Cache-Control': 'private, no-store' });
                 }
 
                 case 'GET /api/city':

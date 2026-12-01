@@ -154,3 +154,6 @@ Both arrive in the city snapshot (`permits`, `variables`; no schema change, serv
 orange dashed outline on the map. The allowance's variables (`allowance.*`) and Council motions about them are stripped from the
 public response, like the rest of the allowance config.
 
+
+## Driver's licences
+The game's only citizen licence is the driver's licence (`DriversLicenseRegistry`; issued by printing + signing a document in CIVIC, no expiry, revoked only when reissued). `CityExport.ts` adds `driversLicense` to every citizen: `null` (never issued) or `{ status: 'valid' | 'revoked' | 'unknown', issuedDay, expiresDay }` (days 0-indexed). It is stripped from the public `GET /api/city`; `GET /api/me/licenses` (signed in) returns `{ own, all, receivedAt }` — `own` is the viewer's licence, `all` (every holder) only with `civic.documents`. The portal views are read-only: *Moje sprawy (PAL) → Licencje* and *Urząd (CIVIC) → Prawa jazdy obywateli*. There are no portal commands for licences, because the game offers none without the printer/scanner (issue, sign) and has no revoke action in the apps.
