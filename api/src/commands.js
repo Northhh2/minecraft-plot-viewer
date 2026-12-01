@@ -11,6 +11,7 @@
 // commands are not idempotent). Protocol for the game side: see the "Commands" section of api/README.md.
 
 import { can, canAny } from './permissions.js';
+import { readAnnouncements } from './sync.js';
 
 export const LEGAL_FORMS = ['SOLE_PROPRIETORSHIP', 'PARTNERSHIP', 'FOUNDATION', 'RELIGIOUS_INSTITUTION', 'PUBLIC_INSTITUTION', 'OTHER'];
 const SENT_TIMEOUT_MIN = 10;
@@ -34,6 +35,21 @@ const profileUrl = (v, field) => {
     return v;
 };
 const oneOf = (v, list, field) => { if (!list.includes(v)) throw bad(field); return v; };
+
+/** PSA announcement fields (limits of the game's clerk app: title 100, body 500; quotes and line breaks are fine, they travel as JSON). */
+const CONTROL = /[\u0000-\u0009\u000b-\u001f]/;
+function psaPayload(p) {
+    const str = (v, field, max) => { if (typeof v !== 'string' || v.trim().length === 0 || v.length > max || CONTROL.test(v)) throw bad(field); return v.trim(); };
+    const list = (v, field, max, one) => { if (v === undefined || v === null) return []; if (!Array.isArray(v) || v.length > max) throw bad(field); return v.map(one); };
+    const days = p.expiresAfterDays;
+    if (days !== null && days !== undefined && (!Number.isInteger(days) || days < 0 || days > 3650)) throw bad('expiresAfterDays');
+    return {
+        title: str(p.title, 'title', 100), body: str(p.body, 'body', 500),
+        tags: list(p.tags, 'tags', 10, t => str(t, 'tags', 32)),
+        targetIdentityNumbers: list(p.targetIdentityNumbers, 'targetIdentityNumbers', 50, n => int(n, 'targetIdentityNumbers')),
+        expiresAfterDays: days ?? null
+    };
+}
 
 /** kind -> { perm: permission key or null (any citizen), self: acts for the signed-in citizen, label, clean(payload) } */
 export const COMMANDS = {
@@ -60,6 +76,9 @@ export const COMMANDS = {
         if (typeof p.id !== 'string' || !/^[A-Za-z0-9]{1,64}$/.test(p.id)) throw bad('id');
         return { id: p.id, reason: text(p.reason, 'reason', 120, false) };
     } },
+    'psa.create': { perm: 'civic.announcements', label: 'Nowe ogłoszenie (PSA)', clean: p => psaPayload(p) },
+    'psa.update': { perm: 'civic.announcements', label: 'Zmiana ogłoszenia (PSA)', clean: p => ({ id: int(p.id, 'id'), ...psaPayload(p) }) },
+    'psa.delete': { perm: 'civic.announcements', label: 'Usunięcie ogłoszenia (PSA)', clean: p => ({ id: int(p.id, 'id') }) },
     'council.role': { perm: 'civic.council', label: 'Rola w Radzie', clean: p => ({ identityNumber: int(p.identityNumber, 'identityNumber'), role: oneOf(p.role, ['chairman', 'radny', 'none'], 'role') }) }
 };
 
@@ -105,6 +124,11 @@ async function list(env, viewer) {
 
 /** Returns { status, body } for a command route that needs a signed-in viewer, or null. */
 export async function handleCommands(env, viewer, method, url, body) {
+    if (url.pathname === '/api/announcements' && method === 'GET') {
+        if (!viewer) return fail(401, 'unauthorized');
+        if (!can(viewer, 'civic.announcements')) return fail(403, 'forbidden', { missing: ['civic.announcements'] });
+        return { status: 200, body: await readAnnouncements(env.DB) };
+    }
     if (url.pathname !== '/api/commands') return null;
     if (method === 'POST') return create(env, viewer, body);
     if (method === 'GET') return list(env, viewer);

@@ -34,7 +34,7 @@ export const PERMISSIONS = [
     { key: 'civic.documents', game: 'gov.documents', app: 'CIVIC', live: true, label: 'Dokumenty', description: 'Rejestr podpisanych dokumentów (paszporty, prawa jazdy, zaświadczenia) i ich unieważnianie. Podpisanie i weryfikacja wymagają dokumentu fizycznie w ręku w grze.' },
     { key: 'civic.council', game: 'gov.council', app: 'CIVIC', live: true, label: 'Role w Radzie', description: 'Przewodniczący i radni.' },
     { key: 'civic.codex', game: 'gov.council', app: 'CIVIC', live: true, label: 'Kodeksy', description: 'Kodeksy i historia wniosków Rady.' },
-    { key: 'civic.announcements', game: 'gov.psa', app: 'CIVIC', live: false, label: 'Ogłoszenia (PSA)', description: 'Zarządzanie ogłoszeniami miejskimi.' },
+    { key: 'civic.announcements', game: 'gov.psa', app: 'CIVIC', live: true, label: 'Ogłoszenia (PSA)', description: 'Zarządzanie ogłoszeniami miejskimi.' },
     // Portal-only functions
     { key: 'metro.edit', app: 'PORTAL', live: true, label: 'Edycja metra', description: 'Parametry linii i nazwy stacji.' },
     { key: 'portal.audit', app: 'PORTAL', live: true, label: 'Dziennik zmian', description: 'Podgląd historii zmian w portalu.' },

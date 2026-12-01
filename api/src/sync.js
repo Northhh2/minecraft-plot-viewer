@@ -163,7 +163,7 @@ async function readCitySnapshot(db) {
 export async function readCity(db) {
     const row = await readCitySnapshot(db);
     if (!row) return { snapshot: null };
-    const { allowance, govPositions, documents, ...doc } = row.doc;
+    const { allowance, govPositions, documents, announcements: _psa, ...doc } = row.doc;   // announcements: only via readAnnouncements (civic.announcements)
     if (!Array.isArray(doc.companyQueue)) {
         try { const q = JSON.parse(await getMeta(db, 'company_queue')); if (Array.isArray(q)) doc.companyQueue = q; } catch { /* not exported yet */ }
     }
@@ -183,6 +183,16 @@ export async function readCity(db) {
             ? { ...m, variableVote: null, title: 'Głosowanie nad parametrem dodatku', description: '' } : m);
     }
     return { snapshot: doc, receivedAt: row.receivedAt };
+}
+
+/** PSA announcements from the last city export (GET /api/announcements, needs civic.announcements). `active` mirrors the game's expiry rule. */
+export async function readAnnouncements(db) {
+    const row = await readCitySnapshot(db);
+    const day = row?.doc.day;
+    const list = (Array.isArray(row?.doc.announcements) ? row.doc.announcements : []).map(a => ({
+        ...a, active: a.expiresAfterDays === null || a.expiresAfterDays === undefined || typeof day !== 'number' || day - a.createdDay <= a.expiresAfterDays
+    }));
+    return { announcements: list, exported: Array.isArray(row?.doc.announcements), day: day ?? null, receivedAt: row?.receivedAt ?? null };
 }
 
 /** What the signed-in citizen really earns per day per source (never the parameter values). */
