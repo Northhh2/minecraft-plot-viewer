@@ -123,6 +123,14 @@ the agent POSTs them to `/api/sync/command-results`. **Game side**: `GovernmentB
 | `company.delete` | `civic.companies` | `{number}` | the clerk |
 | `company.member` | `civic.companies` | `{number, identityNumber, role: owner\|employee\|remove}` | the clerk |
 | `council.role` | `civic.council` | `{identityNumber, role: chairman\|radny\|none}` | the clerk |
+| `psa.create` | `civic.announcements` (game `gov.psa`) | `{title≤100, body≤500, tags[≤10], targetIdentityNumbers[≤50], expiresAfterDays\|null}` | the clerk; created like in GovClerkApp (and pushed to online players) |
+| `psa.update` | `civic.announcements` | `{id, ...same fields}` | the clerk; players who already saw it do not see it again |
+| `psa.delete` | `civic.announcements` | `{id}` | the clerk |
+
+**PSA announcements** (CIVIC "Ogłoszenia"): `announcements: [{id, title, body, tags, targetIdentityNumbers, createdDay, expiresAfterDays, createdBy}]` is part of the
+city export (`CityExport.ts`, from `PsaRegistry.getAll()`). The portal keeps it in the city snapshot but strips it from the public `GET /api/city`;
+`GET /api/announcements` (needs `civic.announcements`) returns it with `active` (expiry rule of the game: `day - createdDay <= expiresAfterDays`).
+An announcement matches a player when both filters pass (targets: identity numbers; tags: any shared tag; empty = no restriction).
 
 `legalForm` is a `LegalForm` name of GovernmentBP (no `CITY_TREASURY`). The game should also re-check that `actorIdentity` really holds the clerk
 rights (e.g. owns a licensed CIVIC install) if it wants the portal's permissions to be advisory only.

@@ -16,7 +16,7 @@ const ERRORS = {
 };
 
 export const hasPerm = key => !!state.currentUser?.permissions?.includes(key);
-const OFFICIAL = ['civic.citizenship', 'civic.company_queue', 'civic.companies', 'civic.council'];
+const OFFICIAL = ['civic.citizenship', 'civic.company_queue', 'civic.companies', 'civic.council', 'civic.announcements'];
 export const isOfficial = () => OFFICIAL.some(hasPerm);
 export const myIdentity = () => Number(state.currentUser?.identifier ?? NaN);
 
@@ -84,6 +84,9 @@ function describe(c) {
         case 'company.delete': return `Usunięcie firmy #${p.number}`;
         case 'company.member': return `Firma #${p.number}: ${{ owner: 'właściciel', employee: 'pracownik', remove: 'usunięcie członka' }[p.role]} — obywatel #${p.identityNumber}`;
         case 'council.role': return `Rada: obywatel #${p.identityNumber} → ${{ chairman: 'przewodniczący', radny: 'radny', none: 'bez roli' }[p.role]}`;
+        case 'psa.create': return `Nowe ogłoszenie: „${p.title}”`;
+        case 'psa.update': return `Zmiana ogłoszenia #${p.id}: „${p.title}”`;
+        case 'psa.delete': return `Usunięcie ogłoszenia #${p.id}`;
         default: return c.label;
     }
 }
@@ -184,6 +187,49 @@ export function renderCivic(doc) {
             el('button', { class: BTN, onclick: async () => { const v = await ask(`Rola w Radzie: ${c.name}`, [{ name: 'role', label: 'Rola', type: 'select', options: roles }]); if (v) send('council.role', { identityNumber: c.identityNumber, role: v.role }); } }, 'Zmień')))));
     }
 
+    if (hasPerm('civic.announcements')) parts.push(announcementsSection());
+
     parts.push(commandsSection());
     return parts;
+}
+
+// ─── CIVIC: public announcements (PSA) ───────────────────────────────────────────
+
+const psaFields = (a = {}) => [
+    { name: 'title', label: 'Tytuł (max 100)', type: 'text', max: 100, value: a.title ?? '' },
+    { name: 'body', label: 'Treść (max 500)', type: 'text', max: 500, value: a.body ?? '' },
+    { name: 'tags', label: 'Tagi, po przecinku (puste = wszyscy)', type: 'text', max: 200, value: (a.tags ?? []).join(', ') },
+    { name: 'targets', label: 'Numery obywateli, po przecinku (puste = wszyscy)', type: 'text', max: 300, value: (a.targetIdentityNumbers ?? []).join(', ') },
+    { name: 'days', label: 'Ważne przez (dni; puste = bez końca)', type: 'text', max: 5, value: a.expiresAfterDays ?? '' }
+];
+
+/** Form values -> command payload, or null (and a message) when something is not valid. */
+function psaPayload(v) {
+    const targets = v.targets.split(',').map(s => s.trim()).filter(Boolean).map(Number);
+    if (targets.some(n => !Number.isInteger(n) || n < 1)) { say('Numery obywateli muszą być liczbami całkowitymi.', false); return null; }
+    if (v.days !== '' && !/^\d{1,4}$/.test(v.days)) { say('Czas ważności to liczba dni.', false); return null; }
+    return { title: v.title, body: v.body, tags: v.tags.split(',').map(s => s.trim()).filter(Boolean), targetIdentityNumbers: targets, expiresAfterDays: v.days === '' ? null : Number(v.days) };
+}
+
+function announcementsSection() {
+    const box = el('div');
+    const draw = async () => {
+        try {
+            const { announcements, exported, day } = await api('GET', '/api/announcements');
+            box.replaceChildren(!exported ? empty('Gra jeszcze nie eksportuje ogłoszeń — pojawią się po następnym eksporcie miasta.') :
+                announcements.length === 0 ? empty('Brak ogłoszeń.') : announcements.map(a => el('div', { class: 'bg-gray-700 rounded-md px-3 py-2 mb-1 text-sm' },
+                    el('div', { class: 'font-semibold' }, a.title, a.active ? null : el('span', { class: 'font-normal text-gray-400' }, ' — wygasłe')),
+                    el('div', { class: 'whitespace-pre-line mt-1' }, a.body),
+                    el('div', { class: 'text-xs text-gray-400 mt-1' }, `#${a.id} · dodał(a): ${a.createdBy} · dzień ${a.createdDay + 1} · tagi: ${a.tags.join(', ') || 'wszyscy'} · adresaci: ${a.targetIdentityNumbers.join(', ') || 'wszyscy'} · ważne: ${a.expiresAfterDays === null ? 'bez końca' : `${a.expiresAfterDays} dni${typeof day === 'number' ? ` (jeszcze ${Math.max(0, a.createdDay + a.expiresAfterDays - day)})` : ''}`}`),
+                    el('div', { class: 'flex gap-2 mt-2' },
+                        el('button', { class: BTN, onclick: async () => { const v = await ask(`Edytuj ogłoszenie #${a.id}`, psaFields(a)); const p = v && psaPayload(v); if (p) send('psa.update', { id: a.id, ...p }); } }, 'Edytuj'),
+                        el('button', { class: BTN_BAD, onclick: async () => { if (await confirmAsk(`Usunąć ogłoszenie „${a.title}”?`)) send('psa.delete', { id: a.id }); } }, 'Usuń')))));
+        } catch { box.replaceChildren(empty('Nie udało się pobrać ogłoszeń.')); }
+    };
+    draw();
+    return section('Ogłoszenia (PSA)',
+        el('div', { class: 'flex justify-end gap-2 mb-1' },
+            el('button', { class: BTN, onclick: draw }, 'Odśwież'),
+            el('button', { class: BTN_OK, onclick: async () => { const v = await ask('Nowe ogłoszenie', psaFields()); const p = v && psaPayload(v); if (p) send('psa.create', p, 'Ogłoszenie wysłane do gry. Pojawi się tu po następnym eksporcie miasta.'); } }, 'Nowe ogłoszenie')),
+        box);
 }

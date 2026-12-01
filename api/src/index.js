@@ -119,7 +119,7 @@ export default {
                     return json(await readCity(env.DB), 200, { 'Cache-Control': 'public, max-age=30' });
 
                 default: {
-                    if (!pathname.startsWith('/api/') || request.method === 'GET' && pathname !== '/api/audit' && pathname !== '/api/admin/company-mapping' && pathname !== '/api/admin/permissions' && pathname !== '/api/commands') {
+                    if (!pathname.startsWith('/api/') || request.method === 'GET' && pathname !== '/api/audit' && pathname !== '/api/admin/company-mapping' && pathname !== '/api/admin/permissions' && pathname !== '/api/commands' && pathname !== '/api/announcements') {
                         return json({ error: 'not_found' }, 404);
                     }
                     const viewer = await authenticate(env, request);
