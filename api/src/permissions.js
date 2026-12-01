@@ -28,7 +28,7 @@ export const PERMISSIONS = [
     { key: 'plot.destructive', app: 'PLOT', live: true, label: 'Usuwanie i rozłączanie', description: 'Usuwanie działek, ulic i dzielnic, rozłączanie działek, ignorowanie kolizji.' },
     // CIVIC - menus of GovClerkApp
     { key: 'civic.citizenship', game: 'gov.citizens', app: 'CIVIC', live: true, label: 'Wnioski o obywatelstwo', description: 'Kolejka wniosków: zatwierdzanie i odrzucanie.' },
-    { key: 'civic.citizens', game: 'gov.citizens', app: 'CIVIC', live: false, label: 'Rejestr obywateli', description: 'Przeglądanie i edycja obywateli, dodawanie ręczne.' },
+    { key: 'civic.citizens', game: 'gov.citizens', app: 'CIVIC', live: true, label: 'Rejestr obywateli', description: 'Edycja profili obywateli (zdjęcie, zawód). Dodawanie ręczne tylko w grze.' },
     { key: 'civic.company_queue', game: 'gov.citizens', app: 'CIVIC', live: true, label: 'Wnioski o rejestrację firm', description: 'Kolejka rejestracji firm.' },
     { key: 'civic.companies', game: 'gov.citizens', app: 'CIVIC', live: true, label: 'Rejestr firm', description: 'Forma prawna, członkowie, usuwanie firm.' },
     { key: 'civic.documents', game: 'gov.documents', app: 'CIVIC', live: false, label: 'Dokumenty', description: 'Paszporty, prawa jazdy, podpisywanie i weryfikacja dokumentów (w grze wymaga skanera).' },

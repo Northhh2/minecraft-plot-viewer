@@ -26,6 +26,13 @@ const text = (v, field, max, required = true) => {
     return v.trim();
 };
 export const CODEX_CODES = ['civil', 'criminal', 'construction'];
+/** Optional profile string: undefined = leave unchanged, '' = clear. */
+const profileText = (v, field, max) => { if (v === undefined || v === null) return undefined; if (typeof v !== 'string' || v.length > max || UNSAFE.test(v)) throw bad(field); return v.trim(); };
+const profileUrl = (v, field) => {
+    if (v === undefined || v === null) return undefined;
+    if (typeof v !== 'string' || v.length > 256 || /[\s<>"'`\\\u0000-\u001f]/.test(v) || (v !== '' && !/^https?:\/\/[^/]+/i.test(v))) throw bad(field);
+    return v;
+};
 const oneOf = (v, list, field) => { if (!list.includes(v)) throw bad(field); return v; };
 
 /** kind -> { perm: permission key or null (any citizen), self: acts for the signed-in citizen, label, clean(payload) } */
@@ -43,6 +50,11 @@ export const COMMANDS = {
         if (action !== 'add') out.id = text(p.id, 'id', 12);
         if (action !== 'repeal') out.content = text(p.content, 'content', 1000);
         return out;
+    } },
+    'citizen.update': { perm: 'civic.citizens', label: 'Edycja profilu obywatela', clean: p => {
+        const out = { identityNumber: int(p.identityNumber, 'identityNumber'), photoUrl: profileUrl(p.photoUrl, 'photoUrl'), profession: profileText(p.profession, 'profession', 64) };
+        if (out.photoUrl === undefined && out.profession === undefined) throw bad('photoUrl');
+        return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined));
     } },
     'council.role': { perm: 'civic.council', label: 'Rola w Radzie', clean: p => ({ identityNumber: int(p.identityNumber, 'identityNumber'), role: oneOf(p.role, ['chairman', 'radny', 'none'], 'role') }) }
 };
