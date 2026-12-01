@@ -25,6 +25,13 @@ const text = (v, field, max, required = true) => {
     if (typeof v !== 'string' || v.trim().length === 0 || v.length > max || UNSAFE.test(v)) throw bad(field);
     return v.trim();
 };
+/** Optional profile string: undefined = leave unchanged, '' = clear. */
+const profileText = (v, field, max) => { if (v === undefined || v === null) return undefined; if (typeof v !== 'string' || v.length > max || UNSAFE.test(v)) throw bad(field); return v.trim(); };
+const profileUrl = (v, field) => {
+    if (v === undefined || v === null) return undefined;
+    if (typeof v !== 'string' || v.length > 256 || /[\s<>"'`\\\u0000-\u001f]/.test(v) || (v !== '' && !/^https?:\/\/[^/]+/i.test(v))) throw bad(field);
+    return v;
+};
 const oneOf = (v, list, field) => { if (!list.includes(v)) throw bad(field); return v; };
 
 /** kind -> { perm: permission key or null (any citizen), self: acts for the signed-in citizen, label, clean(payload) } */
@@ -36,6 +43,11 @@ export const COMMANDS = {
     'company.update': { perm: 'civic.companies', label: 'Zmiana formy prawnej firmy', clean: p => ({ number: int(p.number, 'number'), legalForm: oneOf(p.legalForm, LEGAL_FORMS, 'legalForm') }) },
     'company.delete': { perm: 'civic.companies', label: 'Usunięcie firmy', clean: p => ({ number: int(p.number, 'number') }) },
     'company.member': { perm: 'civic.companies', label: 'Członek firmy', clean: p => ({ number: int(p.number, 'number'), identityNumber: int(p.identityNumber, 'identityNumber'), role: oneOf(p.role, ['owner', 'employee', 'remove'], 'role') }) },
+    'citizen.update': { perm: 'civic.citizens', label: 'Edycja profilu obywatela', clean: p => {
+        const out = { identityNumber: int(p.identityNumber, 'identityNumber'), photoUrl: profileUrl(p.photoUrl, 'photoUrl'), profession: profileText(p.profession, 'profession', 64) };
+        if (out.photoUrl === undefined && out.profession === undefined) throw bad('photoUrl');
+        return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined));
+    } },
     'council.role': { perm: 'civic.council', label: 'Rola w Radzie', clean: p => ({ identityNumber: int(p.identityNumber, 'identityNumber'), role: oneOf(p.role, ['chairman', 'radny', 'none'], 'role') }) }
 };
 

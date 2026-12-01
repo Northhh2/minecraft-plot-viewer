@@ -122,10 +122,12 @@ the agent POSTs them to `/api/sync/command-results`. **Game side**: `GovernmentB
 | `company.update` | `civic.companies` | `{number, legalForm}` | the clerk |
 | `company.delete` | `civic.companies` | `{number}` | the clerk |
 | `company.member` | `civic.companies` | `{number, identityNumber, role: owner\|employee\|remove}` | the clerk |
+| `citizen.update` | `civic.citizens` | `{identityNumber, photoUrl?, profession?}` (omitted = unchanged, `""` = clear; `photoUrl` must be http(s), max 256; `profession` max 64) | the clerk (`gov.citizens`); target must be a citizen; notes/tags are game-only and untouched |
 | `council.role` | `civic.council` | `{identityNumber, role: chairman\|radny\|none}` | the clerk |
 
 `legalForm` is a `LegalForm` name of GovernmentBP (no `CITY_TREASURY`). The game should also re-check that `actorIdentity` really holds the clerk
 rights (e.g. owns a licensed CIVIC install) if it wants the portal's permissions to be advisory only.
+The city export's `citizens[]` carries `profession` and `photoUrl` (null when empty); the clerk-only `notes` and `tags` are deliberately not exported because `GET /api/city` is public.
 Views read the normal city export: pending citizenship applications are citizens with `status: 1`; the company application queue is read from an
 optional `companyQueue: [{id, name, legalForm, applicant}]` in the city export (until the game exports it the section says so).
 Existing deployments: run `schema.sql` once (adds `game_commands`).

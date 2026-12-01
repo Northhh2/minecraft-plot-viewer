@@ -16,7 +16,7 @@ const ERRORS = {
 };
 
 export const hasPerm = key => !!state.currentUser?.permissions?.includes(key);
-const OFFICIAL = ['civic.citizenship', 'civic.company_queue', 'civic.companies', 'civic.council'];
+const OFFICIAL = ['civic.citizenship', 'civic.company_queue', 'civic.companies', 'civic.council', 'civic.citizens'];
 export const isOfficial = () => OFFICIAL.some(hasPerm);
 export const myIdentity = () => Number(state.currentUser?.identifier ?? NaN);
 
@@ -83,7 +83,8 @@ function describe(c) {
         case 'company.update': return `Firma #${p.number}: forma → ${LEGAL_FORMS[p.legalForm] ?? p.legalForm}`;
         case 'company.delete': return `Usunięcie firmy #${p.number}`;
         case 'company.member': return `Firma #${p.number}: ${{ owner: 'właściciel', employee: 'pracownik', remove: 'usunięcie członka' }[p.role]} — obywatel #${p.identityNumber}`;
-        case 'council.role': return `Rada: obywatel #${p.identityNumber} → ${{ chairman: 'przewodniczący', radny: 'radny', none: 'bez roli' }[p.role]}`;
+        case 'citizen.update': return `Profil obywatela #${p.identityNumber}:${p.profession !== undefined ? ` zawód → „${p.profession || '—'}”` : ''}${p.photoUrl !== undefined ? ` zdjęcie → ${p.photoUrl ? 'nowy adres' : 'usunięte'}` : ''}`;
+        case 'council.role': return`Rada: obywatel #${p.identityNumber} → ${{ chairman: 'przewodniczący', radny: 'radny', none: 'bez roli' }[p.role]}`;
         default: return c.label;
     }
 }
@@ -182,6 +183,20 @@ export function renderCivic(doc) {
         parts.push(section('Role w Radzie', citizens.filter(c => c.status === 2).map(c => el('div', { class: 'flex items-center justify-between bg-gray-700 rounded-md px-3 py-1 mb-1 text-sm' },
             `${c.name} — ${ROLE[c.councilRole] ?? '—'}`,
             el('button', { class: BTN, onclick: async () => { const v = await ask(`Rola w Radzie: ${c.name}`, [{ name: 'role', label: 'Rola', type: 'select', options: roles }]); if (v) send('council.role', { identityNumber: c.identityNumber, role: v.role }); } }, 'Zmień')))));
+    }
+
+    if (hasPerm('civic.citizens')) {
+        // Same fields as GovClerkApp "Edit profile" that the public city export carries; notes and tags remain game-only.
+        parts.push(section('Rejestr obywateli', citizens.filter(c => c.status === 2).map(c => el('div', { class: 'flex items-center justify-between bg-gray-700 rounded-md px-3 py-2 mb-1 text-sm' },
+            el('span', {}, `${c.name} (#${c.identityNumber}) — ${c.profession || 'brak zawodu'}`, /^https?:\/\//i.test(c.photoUrl ?? '') ? el('a', { class: 'text-sky-300 ml-2 text-xs', href: c.photoUrl, target: '_blank', rel: 'noopener noreferrer' }, 'zdjęcie') : null),
+            el('button', { class: BTN, onclick: async () => {
+                const v = await ask(`Profil: ${c.name}`, [{ name: 'photoUrl', label: 'Adres zdjęcia (http/https, puste = usuń)', type: 'text', max: 256, value: c.photoUrl ?? '' }, { name: 'profession', label: 'Zawód (max 64 znaki)', type: 'text', max: 64, value: c.profession ?? '' }]);
+                if (!v) return;
+                const payload = { identityNumber: c.identityNumber };
+                if (v.photoUrl !== (c.photoUrl ?? '')) payload.photoUrl = v.photoUrl;
+                if (v.profession !== (c.profession ?? '')) payload.profession = v.profession;
+                if (Object.keys(payload).length === 1) say('Nic nie zmieniono.', false); else send('citizen.update', payload);
+            } }, 'Edytuj profil')))));
     }
 
     parts.push(commandsSection());
