@@ -11,7 +11,7 @@ let appData;
 
 // Access follows the player's permissions, which mirror the functions of the game's apps (see api/src/permissions.js).
 const can = key => !!API_BASE && !!state.currentUser?.permissions?.includes(key);
-const EDIT_PERMISSIONS = ['plot.plots', 'plot.owner', 'plot.streets', 'plot.units', 'plot.merges', 'plot.settings', 'metro.edit', 'portal.permissions'];
+const EDIT_PERMISSIONS = ['plot.plots', 'plot.owner', 'plot.streets', 'plot.units', 'plot.lottery', 'plot.merges', 'plot.settings', 'metro.edit', 'portal.permissions'];
 export const isEditor = () => EDIT_PERMISSIONS.some(can);
 export const hasPermission = can;
 
@@ -294,6 +294,67 @@ function openPlotForm(plot) {
                 : await request('POST', '/api/plots', body);
             reload(res.plot.name);
         }
+    });
+}
+
+/** A simple list overlay; `rows` are { text, onEdit } and `onAdd` (optional) adds a new entry. */
+function openListDialog({ title, note, rows, addLabel, onAdd }) {
+    const overlay = h('div', { class: 'fixed inset-0 bg-gray-900 bg-opacity-80 flex items-center justify-center z-50 p-4' },
+        h('div', { class: 'bg-gray-800 p-6 rounded-lg shadow-2xl border border-gray-600 w-full max-w-xl max-h-full overflow-y-auto' },
+            h('div', { class: 'flex justify-between items-center mb-3' }, h('h2', { class: 'text-xl font-bold' }, title),
+                h('button', { type: 'button', class: 'text-gray-400 hover:text-white text-2xl', onclick: () => overlay.remove() }, '×')),
+            note ? h('p', { class: 'text-sm text-gray-400 mb-3' }, note) : '',
+            h('div', { class: 'space-y-1' }, rows.length ? rows.map(r => h('div', { class: 'flex items-center justify-between gap-2 bg-gray-700 rounded-md px-3 py-1.5 text-sm' },
+                h('span', {}, r.text), h('button', { type: 'button', class: BTN_SECONDARY + ' !px-2 !py-0.5 text-xs', onclick: () => { overlay.remove(); r.onEdit(); } }, 'Edytuj')))
+                : h('p', { class: 'text-sm text-gray-400' }, 'Brak wpisów.')),
+            onAdd ? h('button', { type: 'button', class: BTN_PRIMARY + ' mt-3', onclick: () => { overlay.remove(); onAdd(); } }, addLabel) : ''));
+    document.body.append(overlay);
+}
+
+function openZoningManager() {
+    const list = appData.zoningTypes ?? [];
+    openListDialog({
+        title: 'Typy zagospodarowania',
+        note: 'Zmiana ceny nie przelicza wartości istniejących działek; nowa cena obowiązuje przy kolejnej zmianie ich wymiarów lub typu. Usuwanie typów jest możliwe tylko w grze.',
+        rows: list.map(z => ({ text: `${z.name} — ${z.pricePer100Blocks} / 100 bloków${z.countsForAllowance ? ' · liczy się do dodatku' : ''}`, onEdit: () => openZoningForm(z) })),
+        addLabel: '+ Nowy typ', onAdd: () => openZoningForm(null)
+    });
+}
+
+function openZoningForm(z) {
+    openDialog({
+        title: z ? `Typ zagospodarowania: ${z.name}` : 'Nowy typ zagospodarowania',
+        fields: [
+            { name: 'name', label: 'Nazwa (max 64 znaki)', type: 'text', required: true, value: z?.name ?? '' },
+            { name: 'pricePer100Blocks', label: 'Cena za 100 bloków', type: 'number', required: true, value: z?.pricePer100Blocks ?? 0 },
+            { name: 'countsForAllowance', label: 'Działki tego typu liczą się do dziennego dodatku', type: 'checkbox', value: !!z?.countsForAllowance }
+        ],
+        preview: () => 'Zmiany trafią do gry w ciągu minuty; jeśli typ zmieniono w tym czasie w grze, wygrywa gra.',
+        onSubmit: async v => {
+            if (z) await request('PATCH', `/api/zoning-types/${z.id}`, v); else await request('POST', '/api/zoning-types', v);
+            reload();
+        }
+    });
+}
+
+function openLotteryManager() {
+    const list = appData.lotteryHistory ?? [];
+    openListDialog({
+        title: 'Wpisy loterii działkowej',
+        note: 'Losowanie i dopisywanie wpisów odbywa się w grze. Tutaj można poprawić kwotę i oznaczyć wpis jako opłacony.',
+        rows: list.map(l => ({ text: `${l.plotName ?? '?'} — ${l.winner || 'brak zwycięzcy'} — ${l.amount === '' || l.amount == null ? 'brak kwoty' : l.amount}${l.paid ? ' · opłacona' : ' · nieopłacona'}`, onEdit: () => openLotteryForm(l) }))
+    });
+}
+
+function openLotteryForm(l) {
+    openDialog({
+        title: `Loteria: ${l.plotName ?? ''}`,
+        fields: [
+            { name: 'amount', label: 'Kwota do zapłaty', type: 'number', required: true, value: parseInt(String(l.amount ?? '').replace(/[^\d-]/g, ''), 10) || 0 },
+            { name: 'paid', label: 'Opłacona', type: 'checkbox', value: !!l.paid }
+        ],
+        preview: () => 'Oznaczenie jako opłacona nie wystawia ani nie sprawdza czeku — to ręczna decyzja urzędnika.',
+        onSubmit: async v => { await request('PATCH', `/api/lottery/${l.id}`, { amount: v.amount, paid: v.paid }); reload(); }
     });
 }
 
@@ -709,6 +770,8 @@ function buildToolbarButtons() {
         ['plot.merges', 'Połącz działki', () => openMergeForm(null)],
         ['plot.streets', '+ Ulica', () => openStreetForm(null)],
         ['plot.settings', '+ Dzielnica', () => openDistrictForm(null)],
+        ['plot.settings', 'Typy zagospodarowania', () => openZoningManager()],
+        ['plot.lottery', 'Wpisy loterii', () => openLotteryManager()],
         ['portal.permissions', 'Uprawnienia', () => openPermissionsManager()]
     ].filter(([perm]) => can(perm));
     toolbar.replaceChildren(h('div', { class: 'text-xs text-gray-400 uppercase tracking-wide' }, 'Edycja'),

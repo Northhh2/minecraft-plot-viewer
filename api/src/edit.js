@@ -278,6 +278,67 @@ async function updateUnit(env, viewer, id, body) {
     return { status: 200, body: { unit: unitView(await one(env.DB, 'SELECT * FROM units WHERE id = ?1', id)) } };
 }
 
+// ─── lottery entries and zoning types ───────────────────────────────────────────
+
+const lotteryView = l => ({ id: l.id, plotId: l.plot_id, amount: l.amount, paid: !!l.paid });
+
+/** Lottery entries are drawn and created in the game; the portal marks an existing one paid or corrects its amount (gov.land / plot.lottery). */
+async function updateLottery(env, viewer, id, body) {
+    requirePerm(viewer, 'plot.lottery');
+    const existing = await one(env.DB, 'SELECT * FROM lottery WHERE id = ?1', id);
+    if (!existing) throw new HttpError(404, 'not_found');
+    const b = body ?? {};
+    const amount = 'amount' in b ? String(intField(b.amount, 'amount', { min: 0, max: 2_000_000_000 })) : existing.amount;
+    const paid = 'paid' in b ? (typeof b.paid === 'boolean' ? b.paid : (() => { throw new HttpError(400, 'invalid_field', { field: 'paid' }); })()) : !!existing.paid;
+    const status = paid ? 'paid' : (existing.payment_status === 'paid' ? null : existing.payment_status);
+    if (String(existing.amount ?? '') === amount && !!existing.paid === paid) return { status: 200, body: { lottery: lotteryView(existing) } };
+    await env.DB.batch([
+        env.DB.prepare('UPDATE lottery SET amount = ?1, paid = ?2, payment_status = ?3 WHERE id = ?4').bind(amount, paid ? 1 : 0, status, id),
+        auditStmt(env.DB, viewer, 'lottery', id, 'update', lotteryView(existing), { id, plotId: existing.plot_id, amount, paid })
+    ]);
+    return { status: 200, body: { lottery: lotteryView(await one(env.DB, 'SELECT * FROM lottery WHERE id = ?1', id)) } };
+}
+
+const zoningView = z => ({ id: z.id, name: z.name, pricePer100Blocks: z.price_per_100_blocks, countsForAllowance: z.counts_for_allowance === 1 });
+
+function zoningFields(b, existing) {
+    const name = 'name' in b ? strField(b.name, 'name', 64) : existing?.name;
+    if (!name) throw new HttpError(400, 'invalid_field', { field: 'name' });
+    const price = 'pricePer100Blocks' in b ? b.pricePer100Blocks : existing?.price_per_100_blocks;
+    if (typeof price !== 'number' || !Number.isFinite(price) || price < 0 || price > 1_000_000_000) throw new HttpError(400, 'invalid_field', { field: 'pricePer100Blocks' });
+    let counts = existing ? existing.counts_for_allowance === 1 : false;
+    if ('countsForAllowance' in b) {
+        if (typeof b.countsForAllowance !== 'boolean') throw new HttpError(400, 'invalid_field', { field: 'countsForAllowance' });
+        counts = b.countsForAllowance;
+    }
+    return { name, price, counts };
+}
+
+async function createZoning(env, viewer, body) {
+    requirePerm(viewer, 'plot.settings');
+    const f = zoningFields(body ?? {}, null);
+    if (await one(env.DB, 'SELECT 1 FROM zoning_types WHERE lower(name) = lower(?1)', f.name)) throw new HttpError(409, 'name_taken');
+    const [res] = await env.DB.batch([
+        env.DB.prepare(`INSERT INTO zoning_types (id, name, price_per_100_blocks, counts_for_allowance)
+                        VALUES ((SELECT MIN(0, COALESCE(MIN(id), 0)) - 1 FROM zoning_types), ?1, ?2, ?3)`).bind(f.name, f.price, f.counts ? 1 : 0),
+        auditStmt(env.DB, viewer, 'zoning', null, 'create', null, f)
+    ]);
+    return { status: 201, body: { zoningType: zoningView(await one(env.DB, 'SELECT * FROM zoning_types WHERE id = ?1', res.meta.last_row_id)) } };
+}
+
+async function updateZoning(env, viewer, id, body) {
+    requirePerm(viewer, 'plot.settings');
+    const existing = await one(env.DB, 'SELECT * FROM zoning_types WHERE id = ?1', id);
+    if (!existing) throw new HttpError(404, 'not_found');
+    const f = zoningFields(body ?? {}, existing);
+    if (await one(env.DB, 'SELECT 1 FROM zoning_types WHERE lower(name) = lower(?1) AND id != ?2', f.name, id)) throw new HttpError(409, 'name_taken');
+    await env.DB.batch([
+        env.DB.prepare('UPDATE zoning_types SET name = ?1, price_per_100_blocks = ?2, counts_for_allowance = ?3 WHERE id = ?4').bind(f.name, f.price, f.counts ? 1 : 0, id),
+        auditStmt(env.DB, viewer, 'zoning', id, 'update', zoningView(existing), f, { onlyIfChanged: true })
+    ]);
+    return { status: 200, body: { zoningType: zoningView(await one(env.DB, 'SELECT * FROM zoning_types WHERE id = ?1', id)) } };
+}
+
 // ─── merges ─────────────────────────────────────────────────────────────────────
 
 /** Records that `mergingPlotId` is merged into `mainPlotId` (one level: a main plot may absorb many plots). */
@@ -488,6 +549,9 @@ const ROUTES = [
     ['DELETE', /^\/api\/plots\/(-?\d+)$/, (e, v, b, m) => deletePlot(e, v, Number(m[1]))],
     ['POST', /^\/api\/plots\/(-?\d+)\/transfer$/, (e, v, b, m) => transferPlot(e, v, Number(m[1]), b)],
     ['PATCH', /^\/api\/units\/(\d+)$/, (e, v, b, m) => updateUnit(e, v, Number(m[1]), b)],
+    ['PATCH', /^\/api\/lottery\/(\d+)$/, (e, v, b, m) => updateLottery(e, v, Number(m[1]), b)],
+    ['POST', /^\/api\/zoning-types$/, (e, v, b) => createZoning(e, v, b)],
+    ['PATCH', /^\/api\/zoning-types\/(-?\d+)$/, (e, v, b, m) => updateZoning(e, v, Number(m[1]), b)],
     ['POST', /^\/api\/merges$/, (e, v, b) => mergePlots(e, v, b)],
     ['DELETE', /^\/api\/merges\/(\d+)$/, (e, v, b, m) => unmergePlots(e, v, Number(m[1]))],
     ['POST', /^\/api\/streets$/, (e, v, b) => createStreet(e, v, b)],

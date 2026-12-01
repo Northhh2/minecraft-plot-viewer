@@ -75,8 +75,10 @@ citizen's number is their GovBP identity number and a company's number is its Go
   (validated as a whole with the normal import validation, so a bad record cannot damage anything) and logs `[gov_land_result]`,
   which the agent POSTs to `/api/sync/land-result`. The portal may change plots, streets, districts and ownership history,
   and edit EXISTING units (`PATCH /api/units/:id`, `plot.units`: number, stairwell, floor, beds, workplaces, tenant; geometry stays the game's, units are never
-  created or deleted from the portal; existing units are taken as already in sync once, meta `units_p2g_seeded`). Lottery, merges and zoning are authored
-  in the game only, sectors only here.
+  created or deleted from the portal; existing units are taken as already in sync once, meta `extra_p2g_seeded`). Zoning types can be created and edited
+  (`POST /api/zoning-types`, `PATCH /api/zoning-types/:id`, `plot.settings`; the game assigns the real id; deleting is game-only; changing a price does not
+  recompute existing plot values), and an existing lottery entry's amount and paid flag can be corrected (`PATCH /api/lottery/:id`, `plot.lottery`;
+  marking paid issues no cheque). Entries whose winner has no game identity are left out of the exchange. Merges are authored in the game only, sectors only here.
 - **Conflicts: the game wins.** The game accepts a portal change to a record only if it did not change that record since the last
   sync; otherwise the change is rejected as a `conflict` and the game's version overwrites the portal's with the next game delta.
   Changes to different records merge. Merging plots, deleting plots/ownership and transfers to the Treasury are rejected (game only);

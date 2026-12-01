@@ -17,8 +17,9 @@ import { sha256Hex } from './auth.js';
 import { buildExport, planOwners, applyOwnerPlan } from './exchange.js';
 import { assignSector } from './sectors.js';
 
-// Units: only edits of existing units go to the game (never created/deleted from the portal), see UNIT_EDITABLE.
-const P2G = ['districts', 'streets', 'plots', 'units', 'ownershipHistory'];
+// Units and lottery entries: only edits of existing ones go to the game (never created/deleted from the portal). Zoning types: created and edited, never deleted.
+const P2G = ['zoningTypes', 'districts', 'streets', 'plots', 'units', 'ownershipHistory', 'lottery'];
+const EDIT_ONLY = new Set(['units', 'lottery', 'zoningTypes']);   // no deletes are ever sent for these
 const TABLE = {
     zoningTypes: 'zoning_types', districts: 'districts', streets: 'streets', plots: 'plots', units: 'units',
     ownershipHistory: 'ownership_history', lottery: 'lottery', merges: 'merges'
@@ -33,6 +34,8 @@ const STATE_FIELDS = {
     plots: ['name', 'zoningTypeId', 'x1', 'z1', 'x2', 'z2', 'districtId', 'streetId', 'buildingNumber', 'owner', 'mergedInto', 'sectorId'],
     streets: ['name', 'x1', 'z1', 'x2', 'z2'],
     districts: ['name'],
+    zoningTypes: ['name', 'pricePer100Blocks', 'countsForAllowance'],
+    lottery: ['amount', 'paid'],
     units: ['plotId', 'unitNumber', 'stairwell', 'floor', 'bedCount', 'workplaceCount', 'tenant'],
     ownershipHistory: ['plotId', 'newOwner', 'transactionValue', 'transactionDay', 'transactionType', 'checkNumber', 'paid', 'paymentStatus']
 };
@@ -58,7 +61,7 @@ export function bumpLandRev(db) {
 export async function resetDelta(db) {
     await db.batch([
         db.prepare('DELETE FROM sync_base'),
-        db.prepare("DELETE FROM meta WHERE key IN ('land_delta_ready', 'land_outbox', 'land_rev_scanned', 'land_blocked_deletes', 'units_p2g_seeded')")
+        db.prepare("DELETE FROM meta WHERE key IN ('land_delta_ready', 'land_outbox', 'land_rev_scanned', 'land_blocked_deletes', 'extra_p2g_seeded')")
     ]);
 }
 
@@ -70,19 +73,21 @@ async function noteIssues(db, issues) {
 
 // ─── portal -> game ──────────────────────────────────────────────────────────────
 
-/** Units existed before they became part of the exchange: once, take the current portal state as already in sync so they are not all resent. */
-async function seedUnitBase(db, doc, baseRows) {
-    if ((await getMeta(db, 'units_p2g_seeded')) === '1') return;
-    const have = new Set(baseRows.filter(r => r.kind === 'units').map(r => r.id));
+/** Units, lottery entries and zoning types existed before they became part of the exchange: once, take the current portal state as already in sync so they are not all resent. */
+async function seedExtraBase(db, doc, baseRows) {
+    if ((await getMeta(db, 'extra_p2g_seeded')) === '1') return;
     const stmts = [];
-    for (const u of doc.units ?? []) {
-        if (have.has(u.id)) continue;
-        const h = await hashRec(u);
-        stmts.push(db.prepare("INSERT INTO sync_base (kind, id, hash) VALUES ('units', ?1, ?2) ON CONFLICT(kind, id) DO NOTHING").bind(u.id, h));
-        baseRows.push({ kind: 'units', id: u.id, hash: h });
+    for (const set of ['units', 'lottery', 'zoningTypes']) {
+        const have = new Set(baseRows.filter(r => r.kind === set).map(r => r.id));
+        for (const rec of doc[set] ?? []) {
+            if (have.has(rec.id)) continue;
+            const h = await hashRec(rec);
+            stmts.push(db.prepare('INSERT INTO sync_base (kind, id, hash) VALUES (?1, ?2, ?3) ON CONFLICT(kind, id) DO NOTHING').bind(set, rec.id, h));
+            baseRows.push({ kind: set, id: rec.id, hash: h });
+        }
     }
     for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50));
-    await setMeta(db, 'units_p2g_seeded', '1');
+    await setMeta(db, 'extra_p2g_seeded', '1');
 }
 
 /** The portal's pending changes, or `{ id: null }`. The same outbox is returned until the game's result for it arrives. */
@@ -98,12 +103,12 @@ export async function buildOutbox(db) {
     const baseRows = (await db.prepare('SELECT kind, id, hash FROM sync_base').all()).results;
     const delta = { upserts: {}, deletes: {} };
     const hashes = {};
-    await seedUnitBase(db, doc, baseRows);
+    await seedExtraBase(db, doc, baseRows);
     const blocked = new Set(await getJson(db, 'land_blocked_deletes', []));   // deletes the game refused: not offered again
     let count = 0;
     for (const set of P2G) {
         const base = new Map(baseRows.filter(r => r.kind === set).map(r => [r.id, r.hash]));
-        const noDeletes = set === 'units';
+        const noDeletes = EDIT_ONLY.has(set);
         const seen = new Set();
         for (const rec of doc[set]) {
             seen.add(rec.id);
@@ -142,6 +147,8 @@ function rekeyStatements(db, set, from, to) {
             upd('UPDATE merges SET merging_plot_id = ?2 WHERE merging_plot_id = ?1', from, to),
             upd('UPDATE plots SET merged_into = ?2 WHERE merged_into = ?1', from, to)
         );
+    } else if (set === 'zoningTypes') {
+        out.push(upd('UPDATE plots SET zoning_type_id = ?2 WHERE zoning_type_id = ?1', from, to));
     } else if (set === 'streets') {
         out.push(upd('UPDATE plots SET street_id = ?2 WHERE street_id = ?1', from, to));
     } else if (set === 'districts') {

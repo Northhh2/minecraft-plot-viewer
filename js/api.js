@@ -99,7 +99,7 @@ export function snapshotToAppData(s) {
     ];
 
     const lotteryHistory = s.lottery.map(l => ({
-        plotName: plotNames.get(l.plotId), winner: ownerName(l.winner),
+        id: l.id, plotName: plotNames.get(l.plotId), winner: ownerName(l.winner),
         amount: l.amount ?? '', checkNumber: l.checkNumber ?? '', paid: l.paid
     }));
 
