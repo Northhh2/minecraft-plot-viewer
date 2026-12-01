@@ -25,6 +25,7 @@ const text = (v, field, max, required = true) => {
     if (typeof v !== 'string' || v.trim().length === 0 || v.length > max || UNSAFE.test(v)) throw bad(field);
     return v.trim();
 };
+export const CODEX_CODES = ['civil', 'criminal', 'construction'];
 const oneOf = (v, list, field) => { if (!list.includes(v)) throw bad(field); return v; };
 
 /** kind -> { perm: permission key or null (any citizen), self: acts for the signed-in citizen, label, clean(payload) } */
@@ -36,6 +37,13 @@ export const COMMANDS = {
     'company.update': { perm: 'civic.companies', label: 'Zmiana formy prawnej firmy', clean: p => ({ number: int(p.number, 'number'), legalForm: oneOf(p.legalForm, LEGAL_FORMS, 'legalForm') }) },
     'company.delete': { perm: 'civic.companies', label: 'Usunięcie firmy', clean: p => ({ number: int(p.number, 'number') }) },
     'company.member': { perm: 'civic.companies', label: 'Członek firmy', clean: p => ({ number: int(p.number, 'number'), identityNumber: int(p.identityNumber, 'identityNumber'), role: oneOf(p.role, ['owner', 'employee', 'remove'], 'role') }) },
+    'codex.edit': { perm: 'civic.codex', label: 'Edycja kodeksu', clean: p => {
+        const action = oneOf(p.action, ['add', 'modify', 'repeal'], 'action');
+        const out = { code: oneOf(p.code, CODEX_CODES, 'code'), action };
+        if (action !== 'add') out.id = text(p.id, 'id', 12);
+        if (action !== 'repeal') out.content = text(p.content, 'content', 1000);
+        return out;
+    } },
     'council.role': { perm: 'civic.council', label: 'Rola w Radzie', clean: p => ({ identityNumber: int(p.identityNumber, 'identityNumber'), role: oneOf(p.role, ['chairman', 'radny', 'none'], 'role') }) }
 };
 

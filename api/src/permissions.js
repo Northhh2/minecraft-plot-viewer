@@ -33,7 +33,7 @@ export const PERMISSIONS = [
     { key: 'civic.companies', game: 'gov.citizens', app: 'CIVIC', live: true, label: 'Rejestr firm', description: 'Forma prawna, członkowie, usuwanie firm.' },
     { key: 'civic.documents', game: 'gov.documents', app: 'CIVIC', live: false, label: 'Dokumenty', description: 'Paszporty, prawa jazdy, podpisywanie i weryfikacja dokumentów (w grze wymaga skanera).' },
     { key: 'civic.council', game: 'gov.council', app: 'CIVIC', live: true, label: 'Role w Radzie', description: 'Przewodniczący i radni.' },
-    { key: 'civic.codex', game: 'gov.council', app: 'CIVIC', live: false, label: 'Kodeksy', description: 'Kodeksy i historia wniosków Rady.' },
+    { key: 'civic.codex', game: 'gov.council', app: 'CIVIC', live: true, label: 'Kodeksy', description: 'Kodeksy i historia wniosków Rady.' },
     { key: 'civic.announcements', game: 'gov.psa', app: 'CIVIC', live: false, label: 'Ogłoszenia (PSA)', description: 'Zarządzanie ogłoszeniami miejskimi.' },
     // Portal-only functions
     { key: 'metro.edit', app: 'PORTAL', live: true, label: 'Edycja metra', description: 'Parametry linii i nazwy stacji.' },
