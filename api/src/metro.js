@@ -10,6 +10,7 @@
 // TransportationBP/src/registry/metro/MetroExchange.ts (the canonical one) — keep them identical.
 // Tracks and platforms only exist in the game, so lines and stations are never created or deleted here.
 
+import { can } from './permissions.js';
 import { METRO_EXCHANGE_VERSION, METRO_PALETTE, hexOfColor, parseMetroSnapshot, parseMetroUpdates } from './MetroExchange.ts';
 
 class HttpError extends Error {
@@ -145,7 +146,7 @@ export async function handleMetro(env, viewer, method, url, body) {
     if (!route) return null;
 
     if (!viewer) return { status: 401, body: { error: 'unauthorized' } };
-    if (viewer.role !== 'admin') return { status: 403, body: { error: 'forbidden' } };
+    if (!can(viewer, 'metro.edit')) return { status: 403, body: { error: 'forbidden', missing: ['metro.edit'] } };
 
     try {
         const id = Number(path.split('/').pop());

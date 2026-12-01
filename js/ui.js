@@ -18,7 +18,7 @@ function getPlotStatusInfo(plot) {
     if (plot.status === 'pending') {
         return { text: 'W trakcie zmiany własności', color: 'text-yellow-400', isOwned: true };
     }
-    const hasHistory = plot.history && plot.history.length > 0;
+    const hasHistory = (plot.history && plot.history.length > 0) || !!plot.ownerRef;
     if (hasHistory) {
         return { text: 'Zajęta', color: 'text-red-400', isOwned: true };
     }
@@ -288,7 +288,7 @@ function renderMetroStationContent(station) {
         ${editorButtonsHTML('metroStation', station.id)}`;
 }
 
-const isEditorUser = () => state.currentUser && (state.currentUser.role === 'clerk' || state.currentUser.role === 'admin');
+const isEditorUser = () => !!state.currentUser?.permissions?.includes('metro.edit');
 
 function renderPlotContent(plot) {
     setTimeout(() => loadPlotProjects(plot), 0);
@@ -430,7 +430,8 @@ function renderLocalContent(local) {
                 <span class="text-gray-400">Piętro:</span><span class="font-medium">${esc(local.floor)}</span>
                 <span class="text-gray-400">Miejsca pracy:</span><span class="font-medium">${esc(local.workplaces)}</span>
                 <span class="text-gray-400">Ilość łóżek:</span><span class="font-medium">${esc(local.beds)}</span>
-            </div></div>`;
+            </div></div>
+        ${editorButtonsHTML('local', local)}`;
 }
 
 const ALLOWANCE_SOURCES = [['plots', 'Działki'], ['lottery', 'Działki z loterii'], ['donations', 'Donacje na projekty miejskie'], ['roles', 'Funkcja w Radzie'], ['functions', 'Stanowiska miejskie']];
@@ -514,7 +515,7 @@ async function loadPlotPermits(plot) {
         const info = plotBuildInfo(city.snapshot, plot.id);
         const color = { built: '#34d399', inspection: '#a78bfa', permit: '#38bdf8', unbuilt: '#9ca3af' }[info.key];
         const head = document.createElement('div');
-        head.innerHTML = `<h4 class="m-title">Zabudowa</h4><div class="mb-2"><span class="text-xs px-2 py-0.5 rounded" style="background:${color};color:#111827">${esc(info.label)}</span></div>`;
+        head.innerHTML = `<h4 class="m-title">Zabudowa</h4><div class="mb-2"><span class="status-dot" tabindex="0" title="${esc(info.label)}" aria-label="${esc(info.label)}" data-label="${esc(info.label)}" style="--dot:${color}"></span></div>`;
         const list = document.createElement('div');
         [...info.permits].sort((a, b) => b.id - a.id).forEach(p => list.append(permitCard(p, city.snapshot, { showPlot: false })));
         if (info.permits.length === 0) list.innerHTML = '<p class="text-xs text-gray-400">Brak pozwolenia na budowę — działka jest uznawana za niezabudowaną.</p>';
@@ -883,7 +884,7 @@ function showLoggedIn(user) {
 }
 
 function apiUserToCurrentUser(u) {
-    return { name: u.name, photo: u.photoUrl, identifier: u.identityNumber, role: u.role, number: u.number, staff: u.role !== 'citizen' };
+    return { name: u.name, photo: u.photoUrl, identifier: u.identityNumber, permissions: u.permissions ?? [], number: u.number, staff: (u.permissions ?? []).length > 0 };
 }
 
 async function attemptAutoLogin() {
@@ -980,7 +981,7 @@ function openLottery() {
     }
 
     drawWheel();
-    dom.spinButton.disabled = !(state.currentUser && state.currentUser.staff);
+    dom.spinButton.disabled = !state.currentUser?.permissions?.includes('plot.lottery');
 }
 function drawWheel() {
     const ctx = dom.wheelCanvas.getContext('2d');

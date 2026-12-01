@@ -7,6 +7,8 @@
 // The pack never sees the Worker's pepper. On ingest the Worker stores
 // HMAC-SHA256(PEPPER, packHash), so a leaked D1 dump alone cannot be brute-forced.
 
+import { ensureMigrated, loadPermissions } from './permissions.js';
+
 export const PIN_ROUNDS = 2048;
 const SESSION_DAYS = 7;
 const MAX_FAILS_PER_IDENTITY = 5;
@@ -52,8 +54,8 @@ async function recentFails(db, key) {
 }
 
 const publicUser = c => ({
-    number: c.number, identityNumber: c.identity_number, name: c.name, role: c.role,
-    photoUrl: c.photo_url
+    number: c.number, identityNumber: c.identity_number, name: c.name,
+    photoUrl: c.photo_url, permissions: []
 });
 
 export async function login(env, request, body) {
@@ -91,7 +93,8 @@ export async function login(env, request, body) {
         env.DB.prepare('DELETE FROM login_attempts WHERE key = ?1').bind(idKey),
         env.DB.prepare(`DELETE FROM sessions WHERE expires_at < datetime('now')`)
     ]);
-    return { status: 200, body: { token, user: publicUser(citizen) } };
+    await ensureMigrated(env.DB);
+    return { status: 200, body: { token, user: { ...publicUser(citizen), permissions: await loadPermissions(env.DB, citizen.number, citizen.identity_number) } } };
 }
 
 /** Resolves `Authorization: Bearer <token>` to the citizen row, or null. */
@@ -103,7 +106,9 @@ export async function authenticate(env, request) {
         `SELECT c.* FROM sessions s JOIN citizens c ON c.number = s.citizen_number
          WHERE s.token_hash = ?1 AND s.expires_at > datetime('now')`
     ).bind(await sha256Hex(match[1])).first();
-    return row ? { ...publicUser(row), raw: row } : null;
+    if (!row) return null;
+    await ensureMigrated(env.DB);
+    return { ...publicUser(row), permissions: await loadPermissions(env.DB, row.number, row.identity_number), raw: row };
 }
 
 export async function logout(env, request) {

@@ -1,4 +1,5 @@
-// Builds the public snapshot (schema/gov-land.schema.json). Money fields are role-aware.
+// Builds the public snapshot (schema/gov-land.schema.json). Money fields depend on the viewer's permissions.
+import { can } from './permissions.js';
 
 export const SCHEMA_VERSION = 1;
 
@@ -14,7 +15,9 @@ export const mapPlot = p => ({
     mergedInto: p.merged_into, version: p.version
 });
 
-const isStaff = viewer => viewer?.role === 'clerk' || viewer?.role === 'admin';
+// Transaction values and lottery amounts are confidential: only holders of the matching game permission see them.
+const seesMoney = viewer => can(viewer, 'plot.ownership');
+const seesLottery = viewer => can(viewer, 'plot.lottery') || can(viewer, 'plot.ownership');
 const sameOwner = (kind, number, viewer) => !!viewer && kind === 'citizen' && number === viewer.number;
 
 // Transaction value and cheque number are confidential: staff see all; a citizen sees a row when
@@ -29,7 +32,7 @@ function visibleOwnership(rows, viewer) {
     for (const list of byPlot.values()) {
         list.forEach((o, i) => {
             const next = list[i + 1];
-            const canSee = isStaff(viewer) || sameOwner(o.owner_kind, o.owner_number, viewer)
+            const canSee = seesMoney(viewer) || sameOwner(o.owner_kind, o.owner_number, viewer)
                 || (next && sameOwner(next.owner_kind, next.owner_number, viewer));
             out.push({
                 id: o.id, plotId: o.plot_id, newOwner: owner(o.owner_kind, o.owner_number),
@@ -55,7 +58,7 @@ export async function buildSnapshot(db, viewer = null) {
             all(db, 'SELECT * FROM sectors ORDER BY id'),
             all(db, 'SELECT * FROM streets ORDER BY id'),
             // PIN data and role-less private fields are never part of the public snapshot.
-            all(db, 'SELECT number, identity_number, name, age, profession, photo_url, role FROM citizens ORDER BY number'),
+            all(db, 'SELECT number, identity_number, name, age, profession, photo_url, (SELECT COUNT(*) FROM citizen_permissions p WHERE p.citizen_number = citizens.number) AS perm_count FROM citizens ORDER BY number'),
             all(db, 'SELECT * FROM companies ORDER BY number'),
             all(db, 'SELECT * FROM plots ORDER BY id'),
             all(db, 'SELECT * FROM units ORDER BY id'),
@@ -73,7 +76,7 @@ export async function buildSnapshot(db, viewer = null) {
         streets: streets.map(s => ({ id: s.id, name: s.name, x1: s.x1, z1: s.z1, x2: s.x2, z2: s.z2 })),
         citizens: citizens.map(c => ({
             number: c.number, identityNumber: c.identity_number, name: c.name,
-            age: c.age, profession: c.profession, photoUrl: c.photo_url, role: c.role
+            age: c.age, profession: c.profession, photoUrl: c.photo_url, official: c.perm_count > 0
         })),
         companies: companies.map(c => ({ number: c.number, govNumber: c.gov_number, name: c.name, legalForm: c.legal_form, photoUrl: c.photo_url })),
         plots: plots.map(mapPlot),
@@ -85,8 +88,8 @@ export async function buildSnapshot(db, viewer = null) {
         ownershipHistory: visibleOwnership(ownership, viewer),
         lottery: lottery.map(l => ({
             id: l.id, plotId: l.plot_id, winner: owner(l.winner_kind, l.winner_number),
-            amount: isStaff(viewer) ? l.amount : null, checkNumber: null,
-            paid: !!l.paid, paymentStatus: isStaff(viewer) ? (l.paid ? 'paid' : l.payment_status ?? null) : null
+            amount: seesLottery(viewer) ? l.amount : null, checkNumber: null,
+            paid: !!l.paid, paymentStatus: seesLottery(viewer) ? (l.paid ? 'paid' : l.payment_status ?? null) : null
         })),
         merges: merges.map(m => ({ id: m.id, mainPlotId: m.main_plot_id, mergingPlotId: m.merging_plot_id })),
         settings: Object.fromEntries(settings.map(s => [s.key, !!s.value]))

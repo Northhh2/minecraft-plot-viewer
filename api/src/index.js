@@ -2,14 +2,16 @@ import { SCHEMA_VERSION, buildSnapshot } from './snapshot.js';
 import { authenticate, login, logout, syncPins } from './auth.js';
 import { handleEdit } from './edit.js';
 import { handleMetro, readMetro } from './metro.js';
+import { handlePermissions } from './permissions.js';
+import { handleCommands, commandsOutbox, commandsSent, commandResults } from './commands.js';
 import { bumpLandRev } from './delta.js';
-import { syncLand, syncLandDeltaOut, syncLandDeltaIn, syncLandResult, syncCity, syncMetro, syncNetwork, readNetwork, syncExport, syncMetroExport, readCity, readMyAllowance } from './sync.js';
+import { syncGuard, syncLand, syncLandDeltaOut, syncLandDeltaIn, syncLandResult, syncCity, syncMetro, syncCompanyQueue, syncNetwork, readNetwork, syncExport, syncMetroExport, readCity, readMyAllowance } from './sync.js';
 
 // The front end lives on another origin and authenticates with a bearer token (no cookies),
 // so a wildcard origin is fine: browsers never attach credentials automatically.
 const CORS = {
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, PATCH, PUT, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization'
 };
 
@@ -86,6 +88,18 @@ export default {
                 case 'POST /api/sync/metro':
                     return reply(await syncMetro(env, request, await readBody(request)));
 
+                case 'GET /api/sync/commands':
+                    return reply(await syncGuard(env, request) ?? await commandsOutbox(env.DB));
+
+                case 'POST /api/sync/commands-sent':
+                    return reply(await syncGuard(env, request) ?? await commandsSent(env.DB, await readBody(request)));
+
+                case 'POST /api/sync/command-results':
+                    return reply(await syncGuard(env, request) ?? await commandResults(env.DB, await readBody(request)));
+
+                case 'POST /api/sync/company-queue':
+                    return reply(await syncCompanyQueue(env, request, await readBody(request)));
+
                 case 'POST /api/sync/network':
                     return reply(await syncNetwork(env, request, await readBody(request)));
 
@@ -105,17 +119,19 @@ export default {
                     return json(await readCity(env.DB), 200, { 'Cache-Control': 'public, max-age=30' });
 
                 default: {
-                    if (!pathname.startsWith('/api/') || request.method === 'GET' && pathname !== '/api/audit' && pathname !== '/api/admin/company-mapping') {
+                    if (!pathname.startsWith('/api/') || request.method === 'GET' && pathname !== '/api/audit' && pathname !== '/api/admin/company-mapping' && pathname !== '/api/admin/permissions' && pathname !== '/api/commands') {
                         return json({ error: 'not_found' }, 404);
                     }
                     const viewer = await authenticate(env, request);
                     const body = request.method === 'GET' || request.method === 'DELETE' ? null : await readBody(request);
                     const url = new URL(request.url);
-                    const result = await handleEdit(env, viewer, request.method, url, body)
+                    const result = await handlePermissions(env, viewer, request.method, url, body)
+                        ?? await handleCommands(env, viewer, request.method, url, body)
+                        ?? await handleEdit(env, viewer, request.method, url, body)
                         ?? await handleMetro(env, viewer, request.method, url, body);
                     if (!result) return json({ error: 'not_found' }, 404);
                     // Any successful edit may have changed land data: the next sync pass has to look for it.
-                    if (request.method !== 'GET' && result.status < 300) await bumpLandRev(env.DB);
+                    if (request.method !== 'GET' && result.status < 300 && !url.pathname.startsWith('/api/commands') && !url.pathname.startsWith('/api/admin/permissions')) await bumpLandRev(env.DB);
                     if (result.raw !== undefined) {
                         return new Response(result.raw, {
                             status: result.status,

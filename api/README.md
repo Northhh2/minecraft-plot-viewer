@@ -21,10 +21,24 @@ cd tools && node dev-server.mjs                      # http://localhost:8787, de
 Serves the portal and runs the Worker on SQLite (Node 22+). The database is in memory and resets on restart;
 set `DB_FILE=dev.sqlite` to keep edits.
 
-## First admin
-Roles are `citizen` (default), `clerk`, `admin`. Promote someone directly in D1:
+## Permissions (replaces the old citizen / clerk / admin roles)
+**The game decides.** GovernmentBP has positions (framework `Positions`, `/scriptevent nb:position`) that grant permissions such as `gov.land`,
+`gov.citizens`, `gov.council`, `gov.documents`, `gov.psa`. The city export carries them as `govPositions`; the Worker keeps them (meta `game_positions`)
+and a player has a portal permission exactly when one of their positions grants the matching `gov.*` (same wildcard rules as the game). Mapping
+(`api/src/permissions.js`): `gov.land` -> `plot.plots/owner/streets/units/lottery/ownership/merges/settings`; `gov.citizens` -> `civic.citizenship/citizens/company_queue/companies`;
+`gov.council` -> `civic.council/codex`; `gov.documents` -> `civic.documents`; `gov.psa` -> `civic.announcements`. PAL is open to every signed-in citizen.
+The game leaves a permission nobody holds open; the portal never opens it to everybody: until someone holds it in the game, manually granted entries (the converted
+old roles) keep working, and from the first assignment in the game only the holders have it. Permissions the game does not have (`plot.destructive`, `metro.edit`,
+`portal.audit`, `portal.maintenance`, `portal.permissions`) are portal-only and granted by holders of `portal.permissions` (*Uprawnienia* in the editor toolbar;
+`GET /api/admin/permissions`, `PUT /api/admin/permissions/:citizen`, audited; game-controlled entries cannot be changed there, the last manager cannot lose the right).
+Routes check the permission they need (transfer = `plot.owner`, deleting additionally `plot.destructive`); transaction values need `plot.ownership`, lottery amounts `plot.lottery`.
+
+Existing deployments: run `schema.sql` once (adds `citizen_permissions`). On the first login the old `citizens.role` is converted once into manual entries
+(`admin` -> everything, `clerk` -> the land-registry ones without `plot.destructive`); the column is ignored afterwards.
+
+First manager on a fresh database (after the citizen exists):
 ```
-npx wrangler d1 execute plot-portal --remote --command "UPDATE citizens SET role='admin' WHERE name='<Name>'"
+npx wrangler d1 execute plot-portal --remote --file=admin.sql
 ```
 
 ## Getting PINs from the game
@@ -59,8 +73,10 @@ citizen's number is their GovBP identity number and a company's number is its Go
   logged again after ~2.5 minutes.
 - **Portal -> game**: the agent GETs `/api/sync/land-delta` and sends it as `nb:land_delta_chunk`; the game applies it **at once**
   (validated as a whole with the normal import validation, so a bad record cannot damage anything) and logs `[gov_land_result]`,
-  which the agent POSTs to `/api/sync/land-result`. The portal may change plots, streets, districts and ownership history;
-  units, lottery, merges and zoning are authored in the game only, sectors only here.
+  which the agent POSTs to `/api/sync/land-result`. The portal may change plots, streets, districts and ownership history,
+  and edit EXISTING units (`PATCH /api/units/:id`, `plot.units`: number, stairwell, floor, beds, workplaces, tenant; geometry stays the game's, units are never
+  created or deleted from the portal; existing units are taken as already in sync once, meta `units_p2g_seeded`). Lottery, merges and zoning are authored
+  in the game only, sectors only here.
 - **Conflicts: the game wins.** The game accepts a portal change to a record only if it did not change that record since the last
   sync; otherwise the change is rejected as a `conflict` and the game's version overwrites the portal's with the next game delta.
   Changes to different records merge. Merging plots, deleting plots/ownership and transfers to the Treasury are rejected (game only);
@@ -83,6 +99,34 @@ they are), transfers to the Treasury and lottery entries without a winner are dr
 only the game has. Transaction days are raw `world.getDay()` on both sides; `Darowizna`/`Sprzedaż` map to `donation`/`sale`.
 
 Existing deployments need `ALTER TABLE companies ADD COLUMN gov_number INTEGER;` (fresh installs get it from `schema.sql`).
+
+## Commands: PAL and CIVIC actions from the portal (portal -> game)
+Everything a player does in PAL (citizen app) or CIVIC (official app) can be requested in the portal: the Ratusz modal has *Moje sprawy (PAL)*
+(any signed-in citizen with a linked game identity) and *Urząd (CIVIC)* (holders of `civic.*` permissions). The portal decides nothing: it queues a
+command (`game_commands`, `api/src/commands.js`) and the **game executes it with the same checks as the app** and answers per command.
+Statuses: `queued` -> `sent` -> `done` | `rejected` (with the game's message) | `expired` (no answer within 10 min; never re-sent).
+
+Agent (`tools/sync-agent.mjs`, `PORTAL_COMMANDS=0` turns it off): `GET /api/sync/commands` -> `scriptevent nb:portal_command_chunk <batch> <i>/<n> <json>`
+(json = `{"id": "<batch>", "commands": [{"id", "kind", "payload", "actorIdentity"}]}`, spaces escaped as ` `) -> `POST /api/sync/commands-sent {ids}`.
+The game answers with chunks `[gov_command_result] <id> <i>/<n> <json>` where json = `{"id": "<batch>", "results": [{"id", "ok": true|false, "message"?}]}`;
+the agent POSTs them to `/api/sync/command-results`. **Game side**: `GovernmentBP/src/registry/PortalCommands.ts` (wired in `interactions.ts`) reassembles the chunks, runs each command through the same registries as GovClerkApp/GovCitizenApp and logs the result. Authorisation in the game: CIVIC commands need `gov.citizens` (citizenship, companies) or `gov.council` (Council roles), checked with `Positions.can` like the apps do. The company application queue is `companyQueue` in the city export (`CityExport.ts`, filled by `PortalCommands.companyQueueForExport()`); entries are addressed by a stable id, not by queue index. (`POST /api/sync/company-queue` still exists as a fallback for a separate export.) Results are logged through `emitLogLines` (same as the other exports).
+
+| kind | permission | payload | acts as |
+|---|---|---|---|
+| `citizenship.apply` | any citizen | `{}` | `actorIdentity` (the applicant) |
+| `company.found` | any citizen | `{name, legalForm}` | `actorIdentity` (the applicant) |
+| `citizenship.decide` | `civic.citizenship` | `{identityNumber, approve, reason?}` | the clerk `actorIdentity` |
+| `company.decide` | `civic.company_queue` | `{queueId, approve, reason?}` | the clerk |
+| `company.update` | `civic.companies` | `{number, legalForm}` | the clerk |
+| `company.delete` | `civic.companies` | `{number}` | the clerk |
+| `company.member` | `civic.companies` | `{number, identityNumber, role: owner\|employee\|remove}` | the clerk |
+| `council.role` | `civic.council` | `{identityNumber, role: chairman\|radny\|none}` | the clerk |
+
+`legalForm` is a `LegalForm` name of GovernmentBP (no `CITY_TREASURY`). The game should also re-check that `actorIdentity` really holds the clerk
+rights (e.g. owns a licensed CIVIC install) if it wants the portal's permissions to be advisory only.
+Views read the normal city export: pending citizenship applications are citizens with `status: 1`; the company application queue is read from an
+optional `companyQueue: [{id, name, legalForm, applicant}]` in the city export (until the game exports it the section says so).
+Existing deployments: run `schema.sql` once (adds `game_commands`).
 
 ## Metro (TransportationBP)
 Tracks and platforms only exist in the game, so the portal shows the metro but never creates lines or stations. The format is

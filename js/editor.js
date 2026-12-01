@@ -9,9 +9,11 @@ import { openNewModal } from './ui.js';
 
 let appData;
 
-const role = () => state.currentUser?.role;
-export const isEditor = () => !!API_BASE && (role() === 'clerk' || role() === 'admin');
-const isAdmin = () => !!API_BASE && role() === 'admin';
+// Access follows the player's permissions, which mirror the functions of the game's apps (see api/src/permissions.js).
+const can = key => !!API_BASE && !!state.currentUser?.permissions?.includes(key);
+const EDIT_PERMISSIONS = ['plot.plots', 'plot.owner', 'plot.streets', 'plot.units', 'plot.merges', 'plot.settings', 'metro.edit', 'portal.permissions'];
+export const isEditor = () => EDIT_PERMISSIONS.some(can);
+export const hasPermission = can;
 
 const FIELD_LABELS = {
     name: 'Nazwa', zoningTypeId: 'Typ', districtId: 'Dzielnica', streetId: 'Ulica', buildingNumber: 'Numer budynku',
@@ -58,7 +60,7 @@ function describeError(err) {
     const d = err.data ?? {};
     switch (d.error) {
         case 'version_conflict': return 'Ktoś inny zmienił ten element w międzyczasie. Odśwież stronę i spróbuj ponownie.';
-        case 'overlap': return `Nachodzi na inne działki: ${d.with.join(', ')}.${isAdmin() ? ' Możesz zaznaczyć „Ignoruj kolizje”.' : ''}`;
+        case 'overlap': return `Nachodzi na inne działki: ${d.with.join(', ')}.${can('plot.destructive') ? ' Możesz zaznaczyć „Ignoruj kolizje”.' : ''}`;
         case 'name_taken': return 'Ta nazwa jest już zajęta.';
         case 'invalid_field': return `Niepoprawna wartość pola: ${FIELD_LABELS[d.field] ?? d.field}. Teksty nie mogą zawierać znaków < > & " ' \``;
         case 'unknown_reference': return `Wybrana wartość nie istnieje: ${FIELD_LABELS[d.field] ?? d.field}.`;
@@ -282,7 +284,7 @@ function openPlotForm(plot) {
             { name: 'streetId', label: 'Ulica', type: 'select', value: plot?.streetId, options: [none, ...firstStreetPerName()] },
             { name: 'buildingNumber', label: 'Numer budynku', type: 'text', value: plot?.buildingNumber },
             ...coordFields(plot),
-            ...(isAdmin() ? [{ name: 'ignoreOverlap', label: 'Ignoruj kolizje z innymi działkami', type: 'checkbox' }] : [])
+            ...(can('plot.destructive') ? [{ name: 'ignoreOverlap', label: 'Ignoruj kolizje z innymi działkami', type: 'checkbox' }] : [])
         ],
         onSubmit: async v => {
             const body = { ...v };
@@ -291,6 +293,31 @@ function openPlotForm(plot) {
                 ? await request('PATCH', `/api/plots/${plot.dbId}`, { ...body, version: plot.version })
                 : await request('POST', '/api/plots', body);
             reload(res.plot.name);
+        }
+    });
+}
+
+function openLocalForm(local) {
+    const tenants = [{ value: '', label: 'Brak najemcy' },
+        ...appData.allOwners.filter(isGameOwner).map(o => ({ value: `${o.ref.kind}:${o.ref.number}`, label: `${o.name} (${o.type})` }))];
+    const cur = local.tenantRef ? `${local.tenantRef.kind}:${local.tenantRef.number}` : '';
+    openDialog({
+        title: `Edytuj lokal ${local.klatka ? local.klatka + '/' : ''}${local.localNum}`,
+        fields: [
+            { name: 'unitNumber', label: 'Numer lokalu', type: 'text', required: true, value: local.localNum },
+            { name: 'stairwell', label: 'Klatka', type: 'text', value: local.klatka },
+            { name: 'floor', label: 'Piętro', type: 'number', required: true, value: local.floor },
+            { name: 'bedCount', label: 'Ilość łóżek', type: 'number', required: true, value: local.beds },
+            { name: 'workplaceCount', label: 'Miejsca pracy', type: 'number', required: true, value: local.workplaces },
+            { name: 'tenant', label: 'Najemca', type: 'select', numeric: false, value: cur, options: tenants }
+        ],
+        preview: () => 'Lokale rysuje się w grze (położenie i powierzchnia). Zmiany trafią do gry w ciągu minuty; jeśli lokal został w tym czasie zmieniony w grze, wygrywa gra.',
+        onSubmit: async v => {
+            let tenant = null;
+            if (v.tenant) { const [kind, number] = v.tenant.split(':'); tenant = { kind, number: Number(number) }; }
+            await request('PATCH', `/api/units/${local.dbId}`, { ...v, stairwell: v.stairwell ?? '', tenant });
+            const plot = appData.allPlots.find(p => p.name === local.plotName);
+            reload(plot ? plot.name : null);
         }
     });
 }
@@ -486,23 +513,26 @@ export function editorButtonsHTML(kind, data) {
     if (!isEditor()) return '';
     let buttons = '';
     if (kind === 'plot') {
-        buttons = btn('plot-edit', data.dbId, 'Edytuj') + btn('plot-transfer', data.dbId, 'Przekaż własność')
-            + btn('plot-order', data.dbId, 'Zlecenie płatności') + btn('plot-merge', data.dbId, 'Połącz z inną')
-            + (isAdmin() ? btn('plot-delete', data.dbId, 'Usuń', true) : '');
+        buttons = (can('plot.plots') ? btn('plot-edit', data.dbId, 'Edytuj') : '')
+            + (can('plot.owner') ? btn('plot-transfer', data.dbId, 'Przekaż własność') + btn('plot-order', data.dbId, 'Zlecenie płatności') : '')
+            + (can('plot.merges') ? btn('plot-merge', data.dbId, 'Połącz z inną') : '')
+            + (can('plot.plots') && can('plot.destructive') ? btn('plot-delete', data.dbId, 'Usuń', true) : '');
+    } else if (kind === 'local') {
+        if (can('plot.units')) buttons = btn('local-edit', data.dbId, 'Edytuj lokal');
     } else if (kind === 'street') {
         const segments = appData.streets.filter(s => s.name === data);
-        buttons = segments.map((s, i) => btn('street-edit', s.id, segments.length > 1 ? `Edytuj odcinek ${i + 1}` : 'Edytuj')
-            + (isAdmin() ? btn('street-delete', s.id, segments.length > 1 ? `Usuń odcinek ${i + 1}` : 'Usuń', true) : '')).join('');
+        buttons = !can('plot.streets') ? '' : segments.map((s, i) => btn('street-edit', s.id, segments.length > 1 ? `Edytuj odcinek ${i + 1}` : 'Edytuj')
+            + (can('plot.destructive') ? btn('street-delete', s.id, segments.length > 1 ? `Usuń odcinek ${i + 1}` : 'Usuń', true) : '')).join('');
     } else if (kind === 'merged') {
         // data: array of merge records of the group; labels carry plot names, so they are escaped.
-        if (isAdmin()) buttons = data.map(m => btn('unmerge', m.id, `Rozłącz: ${escapeText(m.mergingName)} od ${escapeText(m.mainName)}`, true)).join('');
+        if (can('plot.merges') && can('plot.destructive')) buttons = data.map(m => btn('unmerge', m.id, `Rozłącz: ${escapeText(m.mergingName)} od ${escapeText(m.mainName)}`, true)).join('');
     } else if (kind === 'metroLine') {
-        if (isAdmin()) buttons = btn('metro-line-edit', data, 'Edytuj linię');
+        if (can('metro.edit')) buttons = btn('metro-line-edit', data, 'Edytuj linię');
     } else if (kind === 'metroStation') {
-        if (isAdmin()) buttons = btn('metro-station-edit', data, 'Zmień nazwę');
+        if (can('metro.edit')) buttons = btn('metro-station-edit', data, 'Zmień nazwę');
     } else if (kind === 'district') {
         const d = appData.districts.find(x => x.name === data);
-        if (d) buttons = btn('district-edit', d.id, 'Zmień nazwę') + (isAdmin() ? btn('district-delete', d.id, 'Usuń', true) : '');
+        if (d && can('plot.settings')) buttons = btn('district-edit', d.id, 'Zmień nazwę') + (can('plot.destructive') ? btn('district-delete', d.id, 'Usuń', true) : '');
     }
     return buttons ? `<div class="border-t border-gray-700 pt-3 mt-3 flex flex-wrap gap-2" data-editor-buttons>${buttons}</div>` : '';
 }
@@ -512,6 +542,7 @@ export function wireEditorButtons(root) {
         const id = Number(el.dataset.id);
         const plot = () => appData.allPlots.find(p => p.dbId === id);
         switch (el.dataset.edit) {
+            case 'local-edit': return openLocalForm(appData.allLocals.find(l => l.dbId === id));
             case 'plot-edit': return openPlotForm(plot());
             case 'plot-transfer': return openTransferForm(plot());
             case 'plot-order': return openPaymentOrderForm(plot());
@@ -587,6 +618,78 @@ function openMetroStationForm(station) {
     });
 }
 
+// ─── permissions manager ─────────────────────────────────────────────────────────
+
+const APP_TITLES = { PAL: 'PAL — aplikacja obywatela', CIVIC: 'CIVIC — aplikacja urzędnika', PLOT: 'PLOT — ewidencja gruntów', PORTAL: 'Portal' };
+
+/** Grant or revoke permissions per player. The list mirrors the functions of the game's apps. */
+async function openPermissionsManager() {
+    let data;
+    try { data = await request('GET', '/api/admin/permissions'); } catch (err) { alert(describeError(err)); return; }
+    const { catalog } = data;
+    const citizens = data.citizens;
+    let current = null;
+
+    const search = h('input', { type: 'text', placeholder: 'Szukaj gracza…', class: INPUT_CLASS });
+    const list = h('div', { class: 'space-y-1 max-h-48 overflow-y-auto mt-2' });
+    const editor = h('div', { class: 'mt-4' });
+    const error = h('p', { class: 'hidden text-red-400 text-sm mt-3' });
+
+    const overlay = h('div', { class: 'fixed inset-0 bg-gray-900 bg-opacity-80 flex items-center justify-center z-50 p-4' },
+        h('div', { class: 'bg-gray-800 p-6 rounded-lg shadow-2xl border border-gray-600 w-full max-w-xl max-h-full overflow-y-auto' },
+            h('div', { class: 'flex justify-between items-center mb-3' }, h('h2', { class: 'text-xl font-bold' }, 'Uprawnienia graczy'),
+                h('button', { type: 'button', class: 'text-gray-400 hover:text-white text-2xl', onclick: () => overlay.remove() }, '×')),
+            h('p', { class: 'text-sm text-gray-400' }, 'Uprawnienia z gry (CIVIC, PLOT) wynikają ze stanowisk nadawanych w grze (/scriptevent nb:position) i tutaj tylko je odzwierciedlamy. Gdy nikt w grze nie ma danego uprawnienia, można nadać je tymczasowo ręcznie. Uprawnienia portalu (metro, dziennik, nadawanie) nadaje się tylko tutaj.'),
+            search, list, editor, error));
+    document.body.append(overlay);
+
+    const renderList = () => {
+        const q = search.value.trim().toLowerCase();
+        list.replaceChildren(...citizens.filter(c => !q || c.name.toLowerCase().includes(q) || String(c.identityNumber ?? '').includes(q)).slice(0, 60).map(c =>
+            h('button', { type: 'button', class: `w-full text-left px-3 py-1.5 rounded-md text-sm ${current?.number === c.number ? 'bg-purple-600' : 'bg-gray-700 hover:bg-gray-600'}`, onclick: () => { current = c; renderList(); renderEditor(); } },
+                `${c.name}${c.identityNumber != null ? ` (#${c.identityNumber})` : ''}`, c.permissions.length ? h('span', { class: 'text-xs text-gray-300 ml-2' }, `${c.permissions.length} upr.`) : '')));
+    };
+
+    const renderEditor = () => {
+        error.classList.add('hidden');
+        if (!current) { editor.replaceChildren(); return; }
+        const boxes = new Map();
+        const groups = ['PAL', 'CIVIC', 'PLOT', 'PORTAL'].map(app => {
+            const items = catalog.filter(p => p.app === app);
+            return h('div', { class: 'mb-3' }, h('div', { class: 'text-xs uppercase tracking-wide text-gray-400 mb-1' }, APP_TITLES[app]),
+                app === 'PAL' ? h('p', { class: 'text-sm text-gray-300' }, 'Profil, wniosek o obywatelstwo, zakładanie firm i dokumenty — dostępne dla każdego zalogowanego obywatela.')
+                    : items.map(p => {
+                        const fromGame = !!p.controlledByGame;
+                        const box = h('input', { type: 'checkbox', checked: fromGame ? current.permissions.includes(p.key) : current.manual.includes(p.key), disabled: fromGame, class: 'mr-2' });
+                        if (!fromGame) boxes.set(p.key, box);
+                        const note = fromGame ? 'z gry — stanowisko' : p.game ? 'tymczasowo, w grze nikt jeszcze tego nie ma' : '';
+                        return h('label', { class: `block text-sm py-0.5 ${fromGame ? 'opacity-70' : ''}`, title: p.description }, box, p.label,
+                            note ? h('span', { class: 'text-xs text-gray-500 ml-2' }, `(${note})`) : '', p.live ? '' : h('span', { class: 'text-xs text-gray-500 ml-2' }, '(portal jeszcze nie udostępnia)'));
+                    }));
+        });
+        const save = h('button', { type: 'button', class: BTN_PRIMARY, onclick: async () => {
+            save.disabled = true; error.classList.add('hidden');
+            try {
+                const gameControlled = new Set(catalog.filter(p => p.controlledByGame).map(p => p.key));
+                const permissions = [...boxes].filter(([, b]) => b.checked).map(([k]) => k).concat(current.manual.filter(k => gameControlled.has(k)));
+                const res = await request('PUT', `/api/admin/permissions/${current.number}`, { permissions });
+                current.manual = res.manual;
+                current.permissions = res.permissions;
+                if (current.number === state.currentUser?.number) { state.currentUser.permissions = res.permissions; refreshEditorUI(); }
+                renderList();
+            } catch (err) {
+                error.textContent = err.data?.error === 'last_permission_manager' ? 'Ktoś musi zachować prawo nadawania uprawnień — nie można go odebrać ostatniej osobie.' : describeError(err);
+                error.classList.remove('hidden');
+            }
+            save.disabled = false;
+        } }, 'Zapisz uprawnienia');
+        editor.replaceChildren(h('h3', { class: 'font-semibold' }, current.name), h('p', { class: 'text-xs text-gray-400 mb-2' }, current.positions.length ? `Stanowiska w grze: ${current.positions.join(', ')}` : 'Brak stanowisk w grze.'), ...groups, h('div', { class: 'flex justify-end' }, save));
+    };
+
+    search.addEventListener('input', renderList);
+    renderList();
+}
+
 // ─── toolbar ─────────────────────────────────────────────────────────────────────
 
 let toolbar;
@@ -594,19 +697,29 @@ let toolbar;
 export function initializeEditor(data) {
     appData = data;
     if (!API_BASE || toolbar) return;
-    toolbar = h('div', { id: 'editor-toolbar', class: 'hidden fixed left-4 bottom-4 z-30 flex flex-col gap-2 bg-gray-800 border border-gray-600 rounded-lg p-3 shadow-xl' },
-        h('div', { class: 'text-xs text-gray-400 uppercase tracking-wide' }, 'Edycja'),
-        h('button', { class: BTN_SECONDARY + ' text-sm', onclick: () => openPlotForm(null) }, '+ Działka'),
-        h('button', { class: BTN_SECONDARY + ' text-sm', onclick: () => openMergeForm(null) }, 'Połącz działki'),
-        h('button', { class: BTN_SECONDARY + ' text-sm', onclick: () => openStreetForm(null) }, '+ Ulica'),
-        h('button', { class: BTN_SECONDARY + ' text-sm', onclick: () => openDistrictForm(null) }, '+ Dzielnica'));
+    toolbar = h('div', { id: 'editor-toolbar', style: 'bottom:6.5rem', class: 'hidden fixed left-4 z-30 flex flex-col gap-2 bg-gray-800 border border-gray-600 rounded-lg p-3 shadow-xl' });
     document.body.append(toolbar);
+}
+
+/** The toolbar only offers what the signed-in player's permissions allow. */
+function buildToolbarButtons() {
+    if (!toolbar) return;
+    const items = [
+        ['plot.plots', '+ Działka', () => openPlotForm(null)],
+        ['plot.merges', 'Połącz działki', () => openMergeForm(null)],
+        ['plot.streets', '+ Ulica', () => openStreetForm(null)],
+        ['plot.settings', '+ Dzielnica', () => openDistrictForm(null)],
+        ['portal.permissions', 'Uprawnienia', () => openPermissionsManager()]
+    ].filter(([perm]) => can(perm));
+    toolbar.replaceChildren(h('div', { class: 'text-xs text-gray-400 uppercase tracking-wide' }, 'Edycja'),
+        ...items.map(([, label, fn]) => h('button', { class: BTN_SECONDARY + ' text-sm', onclick: fn }, label)));
 }
 
 /** Call after login state changes. */
 export function refreshEditorUI() {
+    buildToolbarButtons();
     toolbar?.classList.toggle('hidden', !isEditor());
-    if (isAdmin()) checkCompanyMapping();
+    if (can('portal.maintenance')) checkCompanyMapping();
 }
 
 // ─── one-time mapping of old portal companies to the game's ──────────────────────

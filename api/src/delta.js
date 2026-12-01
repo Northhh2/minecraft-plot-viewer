@@ -17,7 +17,8 @@ import { sha256Hex } from './auth.js';
 import { buildExport, planOwners, applyOwnerPlan } from './exchange.js';
 import { assignSector } from './sectors.js';
 
-const P2G = ['districts', 'streets', 'plots', 'ownershipHistory'];
+// Units: only edits of existing units go to the game (never created/deleted from the portal), see UNIT_EDITABLE.
+const P2G = ['districts', 'streets', 'plots', 'units', 'ownershipHistory'];
 const TABLE = {
     zoningTypes: 'zoning_types', districts: 'districts', streets: 'streets', plots: 'plots', units: 'units',
     ownershipHistory: 'ownership_history', lottery: 'lottery', merges: 'merges'
@@ -32,6 +33,7 @@ const STATE_FIELDS = {
     plots: ['name', 'zoningTypeId', 'x1', 'z1', 'x2', 'z2', 'districtId', 'streetId', 'buildingNumber', 'owner', 'mergedInto', 'sectorId'],
     streets: ['name', 'x1', 'z1', 'x2', 'z2'],
     districts: ['name'],
+    units: ['plotId', 'unitNumber', 'stairwell', 'floor', 'bedCount', 'workplaceCount', 'tenant'],
     ownershipHistory: ['plotId', 'newOwner', 'transactionValue', 'transactionDay', 'transactionType', 'checkNumber', 'paid', 'paymentStatus']
 };
 const sameState = (set, a, b) => STATE_FIELDS[set].every(f => JSON.stringify(a[f] ?? null) === JSON.stringify(b[f] ?? null));
@@ -56,7 +58,7 @@ export function bumpLandRev(db) {
 export async function resetDelta(db) {
     await db.batch([
         db.prepare('DELETE FROM sync_base'),
-        db.prepare("DELETE FROM meta WHERE key IN ('land_delta_ready', 'land_outbox', 'land_rev_scanned')")
+        db.prepare("DELETE FROM meta WHERE key IN ('land_delta_ready', 'land_outbox', 'land_rev_scanned', 'land_blocked_deletes', 'units_p2g_seeded')")
     ]);
 }
 
@@ -67,6 +69,21 @@ async function noteIssues(db, issues) {
 }
 
 // ─── portal -> game ──────────────────────────────────────────────────────────────
+
+/** Units existed before they became part of the exchange: once, take the current portal state as already in sync so they are not all resent. */
+async function seedUnitBase(db, doc, baseRows) {
+    if ((await getMeta(db, 'units_p2g_seeded')) === '1') return;
+    const have = new Set(baseRows.filter(r => r.kind === 'units').map(r => r.id));
+    const stmts = [];
+    for (const u of doc.units ?? []) {
+        if (have.has(u.id)) continue;
+        const h = await hashRec(u);
+        stmts.push(db.prepare("INSERT INTO sync_base (kind, id, hash) VALUES ('units', ?1, ?2) ON CONFLICT(kind, id) DO NOTHING").bind(u.id, h));
+        baseRows.push({ kind: 'units', id: u.id, hash: h });
+    }
+    for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50));
+    await setMeta(db, 'units_p2g_seeded', '1');
+}
 
 /** The portal's pending changes, or `{ id: null }`. The same outbox is returned until the game's result for it arrives. */
 export async function buildOutbox(db) {
@@ -81,9 +98,12 @@ export async function buildOutbox(db) {
     const baseRows = (await db.prepare('SELECT kind, id, hash FROM sync_base').all()).results;
     const delta = { upserts: {}, deletes: {} };
     const hashes = {};
+    await seedUnitBase(db, doc, baseRows);
+    const blocked = new Set(await getJson(db, 'land_blocked_deletes', []));   // deletes the game refused: not offered again
     let count = 0;
     for (const set of P2G) {
         const base = new Map(baseRows.filter(r => r.kind === set).map(r => [r.id, r.hash]));
+        const noDeletes = set === 'units';
         const seen = new Set();
         for (const rec of doc[set]) {
             seen.add(rec.id);
@@ -95,7 +115,7 @@ export async function buildOutbox(db) {
             count++;
         }
         for (const id of base.keys()) {
-            if (seen.has(id)) continue;
+            if (noDeletes || seen.has(id) || blocked.has(`${set}:${id}`)) continue;
             (delta.deletes[set] ??= []).push(id);
             (hashes[set] ??= {})[id] = null;
             count++;
@@ -136,7 +156,27 @@ export async function receiveResult(db, body) {
     const outbox = await getJson(db, 'land_outbox', null);
     if (!outbox || outbox.id !== body?.id) return { status: 200, body: { ok: true, ignored: true } };
 
-    // 1. Temporary ids -> real numbers.
+    // 1. Temporary ids -> real numbers. A malformed idMap from the game (e.g. two new records assigned the same real
+    // id) must not be allowed to reach the database: a mid-batch UNIQUE failure would be reported as a raw 500, and
+    // nothing here tells the next pass to stop retrying the same bad result. Caught up front instead, so it is a
+    // clean, logged rejection; the outbox is left untouched and the same (bad) result keeps being retried, visibly,
+    // until the game side sends a correct one.
+    const seenTarget = new Map();   // "set:to" -> "from" that claimed it first
+    const dupes = [];
+    for (const [set, map] of Object.entries(body.idMap ?? {})) {
+        if (!TABLE[set]) continue;
+        for (const [from, to] of Object.entries(map)) {
+            const key = `${set}:${to}`;
+            if (seenTarget.has(key)) dupes.push({ set, to: Number(to), from: [seenTarget.get(key), from] });
+            else seenTarget.set(key, from);
+        }
+    }
+    if (dupes.length) {
+        await noteIssues(db, dupes.map(d => ({ set: d.set, id: d.to, reason: 'game_sent_duplicate_id', from: d.from })));
+        console.error('receiveResult: rejected, game assigned the same id to several records: ' + JSON.stringify(dupes));
+        return { status: 409, body: { error: 'duplicate_id_map', dupes } };
+    }
+
     const stmts = [db.prepare('PRAGMA defer_foreign_keys = on')];
     for (const [set, map] of Object.entries(body.idMap ?? {})) {
         if (!TABLE[set]) continue;
@@ -157,13 +197,18 @@ export async function receiveResult(db, body) {
     const remap = new Map();
     for (const [set, map] of Object.entries(body.idMap ?? {})) for (const [from, to] of Object.entries(map)) remap.set(`${set}:${from}`, to);
     const stmts2 = [];
+    const blockedDeletes = new Set(await getJson(db, 'land_blocked_deletes', []));
     for (const [set, sent] of Object.entries(outbox.hashes)) {
         for (const [idText, hash] of Object.entries(sent)) {
             const key = `${set}:${idText}`;
             const rej = rejected.get(key);
             if (rej) {
                 if (rej.reason !== 'conflict') {
-                    issues.push({ set, id: Number(idText), reason: rej.reason });
+                    const isDelete = hash === null;
+                    issues.push({ set, id: Number(idText), reason: isDelete ? `delete_rejected_by_game: ${rej.reason}` : rej.reason });
+                    // A refused delete would otherwise be offered again on every pass. If the game sent the record back
+                    // (applied.upserts) it is restored above; otherwise stop retrying and leave the issue visible.
+                    if (isDelete && !touched.has(key)) blockedDeletes.add(key);
                     if (hash !== null && Number(idText) > 0) stmts2.push(db.prepare('INSERT INTO sync_base (kind, id, hash) VALUES (?1, ?2, ?3) ON CONFLICT(kind, id) DO UPDATE SET hash = excluded.hash').bind(set, Number(idText), hash));
                 }
                 continue;   // a conflict stays dirty; the game's version arrives with its next delta
@@ -176,6 +221,7 @@ export async function receiveResult(db, body) {
     }
     if (stmts2.length) await db.batch(stmts2);
     await noteIssues(db, issues);
+    if (blockedDeletes.size) await setMeta(db, 'land_blocked_deletes', JSON.stringify([...blockedDeletes]));
     await delMeta(db, 'land_outbox');
     // Normalised records or re-keyed rows may need another look. After a conflict the game's own delta is on its way and
     // bumps the revision itself; rescanning now would only offer the same rejected change again.

@@ -65,11 +65,18 @@ export function snapshotToAppData(s) {
         dbId: p.id, version: p.version, zoningTypeId: p.zoningTypeId, districtId: p.districtId, streetId: p.streetId
     }));
     updatePlotOwners(allPlots, allTransactions);
+    // The plot record's own owner (kept in step with the game) is authoritative; the transaction log only fills in
+    // when the record has none. A plot that has an owner is never "in the middle of a change of ownership".
+    const ownerByPlot = new Map(s.plots.map(p => [String(p.id), p.owner]));
+    allPlots.forEach(pl => {
+        const ref = ownerByPlot.get(pl.id);
+        if (ref) { pl.owner = ownerName(ref); pl.ownerRef = ref; pl.status = 'owned'; }
+    });
 
     const allLocals = s.units.map(u => {
         const plot = allPlots.find(p => p.id === String(u.plotId));
         return {
-            id: String(u.id), plotName: plot?.name ?? '',
+            id: String(u.id), dbId: u.id, tenantRef: u.tenant ?? null, plotName: plot?.name ?? '',
             street: plot?.street ?? '', building: plot?.buildingNumber ?? '',
             klatka: u.stairwell ?? '', localNum: u.unitNumber ?? '', floor: u.floor ?? '',
             area: u.area, beds: u.bedCount, workplaces: u.workplaceCount,
@@ -81,7 +88,7 @@ export function snapshotToAppData(s) {
     const allOwners = [
         ...s.citizens.map(c => ({
             name: c.name, type: 'fizyczna', photo: c.photoUrl ?? '', identifier: c.identityNumber ?? '', age: c.age ?? '',
-            profession: c.profession ?? '', legalForm: '', pin: '', staff: c.role !== 'citizen',
+            profession: c.profession ?? '', legalForm: '', pin: '', staff: !!c.official,
             ref: { kind: 'citizen', number: c.number }
         })),
         ...s.companies.map(c => ({

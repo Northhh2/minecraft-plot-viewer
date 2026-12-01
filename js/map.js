@@ -112,7 +112,6 @@ function drawMetro() {
     };
     const stations = new Map(metro.stations.map(s => [s.id, s]));
     const showTip = (e, text) => { dom.tooltip.textContent = text; dom.tooltip.classList.remove('hidden'); moveTooltip(e); };
-    const lineColorOfStation = new Map();
 
     for (const line of metro.lines) {
         const stops = line.stationIds.map(id => stations.get(id)).filter(s => s && s.x !== null);
@@ -136,25 +135,46 @@ function drawMetro() {
             group.append(visible, hit);
         }
         layers.metro.append(group);
-        for (const id of line.stationIds) if (!lineColorOfStation.has(id)) lineColorOfStation.set(id, line.hex);
     }
 
-    // One dot per platform, so a station shows on both sides of a double track; stations the game exported without platform
-    // positions (older exports) fall back to their single position.
+    // One small marker per station, in the middle of its platforms (so both sides of a double track collapse into one point
+    // lying on the route). A station served by several lines is a transfer: one marker filled with a gradient of the lines' colours.
+    const defs = make('defs');
+    const gradients = new Map();
+    const gradientFor = colors => {
+        const key = colors.join('|');
+        if (!gradients.has(key)) {
+            const id = `metro-grad-${gradients.size}`;
+            const g = make('linearGradient', { id, x1: 0, y1: 0, x2: 1, y2: 1 });
+            colors.forEach((c, i) => g.append(make('stop', { offset: `${(i / (colors.length - 1)) * 100}%`, 'stop-color': c })));
+            defs.append(g);
+            gradients.set(key, id);
+        }
+        return gradients.get(key);
+    };
+    const linesOfStation = new Map();
+    for (const line of metro.lines) for (const id of line.stationIds) {
+        if (!linesOfStation.has(id)) linesOfStation.set(id, []);
+        if (!linesOfStation.get(id).includes(line.hex)) linesOfStation.get(id).push(line.hex);
+    }
     for (const s of metro.stations) {
         const spots = s.platforms?.length ? s.platforms.map(p => [p[0], p[1]]) : (s.x === null ? [] : [[s.x, s.z]]);
-        for (const [px, pz] of spots) {
-            const dot = make('circle', {
-                cx: px + 0.5, cy: pz + 0.5, r: 5, fill: '#ffffff', stroke: lineColorOfStation.get(s.id) ?? '#111827', 'stroke-width': 3,
-                'vector-effect': 'non-scaling-stroke', 'data-station-id': s.id, style: 'cursor:pointer'
-            });
-            dot.addEventListener('mouseenter', e => showTip(e, s.name));
-            dot.addEventListener('mousemove', moveTooltip);
-            dot.addEventListener('mouseleave', hideTooltip);
-            dot.addEventListener('click', () => { if (!state.isDragging) openNewModal({ type: 'metroStation', data: s.id }); });
-            layers.metro.append(dot);
-        }
+        if (spots.length === 0) continue;
+        const cx = spots.reduce((a, p) => a + p[0], 0) / spots.length + 0.5;
+        const cz = spots.reduce((a, p) => a + p[1], 0) / spots.length + 0.5;
+        const colors = linesOfStation.get(s.id) ?? [];
+        const fill = colors.length > 1 ? `url(#${gradientFor(colors)})` : '#ffffff';
+        const dot = make('circle', {
+            cx, cy: cz, r: colors.length > 1 ? 2.4 : 1.8, fill, stroke: colors.length === 1 ? colors[0] : '#ffffff',
+            'stroke-width': colors.length > 1 ? 1.5 : 1.2, 'vector-effect': 'non-scaling-stroke', 'data-station-id': s.id, style: 'cursor:pointer'
+        });
+        dot.addEventListener('mouseenter', e => showTip(e, s.name));
+        dot.addEventListener('mousemove', moveTooltip);
+        dot.addEventListener('mouseleave', hideTooltip);
+        dot.addEventListener('click', () => { if (!state.isDragging) openNewModal({ type: 'metroStation', data: s.id }); });
+        layers.metro.append(dot);
     }
+    layers.metro.prepend(defs);
 
     const legend = document.createElement('div');
     legend.id = 'metro-legend';

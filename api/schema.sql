@@ -47,6 +47,16 @@ CREATE TABLE IF NOT EXISTS citizens (
     pin_hash        TEXT
 );
 
+-- Permissions (api/src/permissions.js). One row per granted permission; they mirror the functions of the game's apps.
+-- `citizens.role` is only read once, to convert accounts that predate this table.
+CREATE TABLE IF NOT EXISTS citizen_permissions (
+    citizen_number INTEGER NOT NULL REFERENCES citizens(number) ON DELETE CASCADE,
+    permission     TEXT NOT NULL,
+    granted_by     INTEGER,
+    granted_at     TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (citizen_number, permission)
+);
+
 CREATE TABLE IF NOT EXISTS companies (
     number     INTEGER PRIMARY KEY,
     gov_number INTEGER UNIQUE,            -- GovernmentBP company number; NULL until linked
@@ -197,3 +207,20 @@ CREATE TABLE IF NOT EXISTS login_attempts (
     at     TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_attempts_key ON login_attempts(key, at);
+
+-- Commands from the portal to the game (api/src/commands.js): requests for things only the game can do (approve a citizenship
+-- application, register a company ...). The sync agent hands them to the game and reports the game's answer back.
+-- queued -> sent -> done | rejected | expired
+CREATE TABLE IF NOT EXISTS game_commands (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind           TEXT NOT NULL,
+    payload        TEXT NOT NULL,
+    actor          INTEGER REFERENCES citizens(number),
+    actor_identity INTEGER,
+    status         TEXT NOT NULL DEFAULT 'queued',
+    message        TEXT,
+    created_at     TEXT NOT NULL DEFAULT (datetime('now')),
+    sent_at        TEXT,
+    done_at        TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_commands_status ON game_commands(status);

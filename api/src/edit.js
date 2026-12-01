@@ -5,10 +5,12 @@
 // the sector is the one with the largest bounding-box overlap. Every write is recorded in audit_log
 // in the same batch as the change. Plots use optimistic locking (`version`).
 //
-// Roles: clerk and admin edit; deleting entities and overriding the overlap check is admin-only.
+// Access is permission based (permissions.js): each route requires the permission matching the game's menu; deleting
+// entities and overriding the overlap check additionally need plot.destructive.
 
 import { mapPlot } from './snapshot.js';
 import { assignSector } from './sectors.js';
+import { can } from './permissions.js';
 
 class HttpError extends Error {
     constructor(status, code, extra = {}) {
@@ -40,16 +42,11 @@ function strField(v, field, max, { required = true } = {}) {
     return v.trim();
 }
 
-const isAdmin = viewer => viewer?.role === 'admin';
-const isStaff = viewer => viewer?.role === 'clerk' || viewer?.role === 'admin';
-
-function requireStaff(viewer) {
+/** Every route states the permission(s) it needs, mirroring the game's apps (see permissions.js). All must be held. */
+function requirePerm(viewer, ...keys) {
     if (!viewer) throw new HttpError(401, 'unauthorized');
-    if (!isStaff(viewer)) throw new HttpError(403, 'forbidden');
-}
-function requireAdmin(viewer) {
-    if (!viewer) throw new HttpError(401, 'unauthorized');
-    if (!isAdmin(viewer)) throw new HttpError(403, 'forbidden');
+    const missing = keys.filter(k => !can(viewer, k));
+    if (missing.length) throw new HttpError(403, 'forbidden', { missing });
 }
 
 const json = rows => JSON.stringify(rows);
@@ -125,8 +122,8 @@ async function resolvePlot(db, input, existing, { force }) {
 }
 
 async function createPlot(env, viewer, body) {
-    requireStaff(viewer);
-    const p = await resolvePlot(env.DB, body ?? {}, null, { force: isAdmin(viewer) });
+    requirePerm(viewer, 'plot.plots');
+    const p = await resolvePlot(env.DB, body ?? {}, null, { force: can(viewer, 'plot.destructive') });
     const [res] = await env.DB.batch([
         env.DB.prepare(
             `INSERT INTO plots (id, name, zoning_type_id, x1, z1, x2, z2, side_x, side_z, area, value, sector_id, district_id, street_id, building_number)
@@ -139,13 +136,13 @@ async function createPlot(env, viewer, body) {
 }
 
 async function updatePlot(env, viewer, id, body) {
-    requireStaff(viewer);
+    requirePerm(viewer, 'plot.plots');
     const existing = await one(env.DB, 'SELECT * FROM plots WHERE id = ?1', id);
     if (!existing) throw new HttpError(404, 'not_found');
     const version = intField(body?.version, 'version', { min: 1 });
     if (version !== existing.version) throw new HttpError(409, 'version_conflict', { current: mapPlot(existing) });
 
-    const p = await resolvePlot(env.DB, body, existing, { force: isAdmin(viewer) });
+    const p = await resolvePlot(env.DB, body, existing, { force: can(viewer, 'plot.destructive') });
     const results = await env.DB.batch([
         env.DB.prepare(
             `UPDATE plots SET name = ?1, zoning_type_id = ?2, x1 = ?3, z1 = ?4, x2 = ?5, z2 = ?6, side_x = ?7, side_z = ?8,
@@ -163,7 +160,7 @@ async function updatePlot(env, viewer, id, body) {
 }
 
 async function deletePlot(env, viewer, id) {
-    requireAdmin(viewer);
+    requirePerm(viewer, 'plot.plots', 'plot.destructive');
     const existing = await one(env.DB, 'SELECT * FROM plots WHERE id = ?1', id);
     if (!existing) throw new HttpError(404, 'not_found');
     const refs = await one(env.DB,
@@ -180,7 +177,7 @@ async function deletePlot(env, viewer, id) {
 }
 
 async function transferPlot(env, viewer, id, body) {
-    requireStaff(viewer);
+    requirePerm(viewer, 'plot.owner');
     const plot = await one(env.DB, 'SELECT * FROM plots WHERE id = ?1', id);
     if (!plot) throw new HttpError(404, 'not_found');
     const version = intField(body?.version, 'version', { min: 1 });
@@ -238,11 +235,54 @@ async function transferPlot(env, viewer, id, body) {
     return { status: 200, body: { plot: mapPlot(await one(env.DB, 'SELECT * FROM plots WHERE id = ?1', id)) } };
 }
 
+// ─── units ──────────────────────────────────────────────────────────────────────
+
+const unitView = u => ({ id: u.id, plotId: u.plot_id, unitNumber: u.unit_number, stairwell: u.stairwell, floor: u.floor, area: u.area,
+    bedCount: u.bed_count, workplaceCount: u.workplace_count, tenant: u.tenant_kind ? { kind: u.tenant_kind, number: u.tenant_number } : null });
+
+/** Units are drawn in the game; the portal only edits an existing unit's number, stairwell, floor, beds, workplaces and tenant (gov.land / plot.units). */
+async function updateUnit(env, viewer, id, body) {
+    requirePerm(viewer, 'plot.units');
+    const existing = await one(env.DB, 'SELECT * FROM units WHERE id = ?1', id);
+    if (!existing) throw new HttpError(404, 'not_found');
+    const b = body ?? {};
+    const has = f => f in b;
+
+    const unitNumber = has('unitNumber') ? strField(b.unitNumber, 'unitNumber', 16) : existing.unit_number;
+    const stairwell = has('stairwell') ? strField(b.stairwell, 'stairwell', 16, { required: false }) ?? '' : existing.stairwell;
+    const floorN = has('floor') ? intField(typeof b.floor === 'string' && /^-?\d+$/.test(b.floor) ? Number(b.floor) : b.floor, 'floor', { min: -50, max: 500 }) : null;
+    const bedCount = has('bedCount') ? intField(b.bedCount, 'bedCount', { min: 0, max: 1000 }) : existing.bed_count;
+    const workplaceCount = has('workplaceCount') ? intField(b.workplaceCount, 'workplaceCount', { min: 0, max: 1000 }) : existing.workplace_count;
+
+    let tenantKind = existing.tenant_kind, tenantNumber = existing.tenant_number;
+    if (has('tenant')) {
+        if (b.tenant === null) { tenantKind = null; tenantNumber = null; }
+        else {
+            tenantKind = b.tenant?.kind;
+            tenantNumber = intField(b.tenant?.number, 'tenant.number', { min: 1 });
+            if (tenantKind !== 'citizen' && tenantKind !== 'company') throw new HttpError(400, 'invalid_field', { field: 'tenant.kind' });
+            const table = tenantKind === 'citizen' ? 'citizens' : 'companies';
+            const linked = tenantKind === 'citizen' ? ' AND identity_number IS NOT NULL' : '';
+            if (!await one(env.DB, `SELECT 1 FROM ${table} WHERE number = ?1${linked}`, tenantNumber)) throw new HttpError(400, 'unknown_reference', { field: 'tenant' });
+        }
+    }
+    const floor = floorN === null ? existing.floor : String(floorN);
+
+    const next = { ...existing, unit_number: unitNumber, stairwell, floor, bed_count: bedCount, workplace_count: workplaceCount, tenant_kind: tenantKind, tenant_number: tenantNumber };
+    if (JSON.stringify(unitView(next)) === JSON.stringify(unitView(existing))) return { status: 200, body: { unit: unitView(existing) } };
+    await env.DB.batch([
+        env.DB.prepare(`UPDATE units SET unit_number = ?1, stairwell = ?2, floor = ?3, bed_count = ?4, workplace_count = ?5, tenant_kind = ?6, tenant_number = ?7, tenant_label = NULL WHERE id = ?8`)
+            .bind(unitNumber, stairwell, floor, bedCount, workplaceCount, tenantKind, tenantNumber, id),
+        auditStmt(env.DB, viewer, 'unit', id, 'update', unitView(existing), unitView(next))
+    ]);
+    return { status: 200, body: { unit: unitView(await one(env.DB, 'SELECT * FROM units WHERE id = ?1', id)) } };
+}
+
 // ─── merges ─────────────────────────────────────────────────────────────────────
 
 /** Records that `mergingPlotId` is merged into `mainPlotId` (one level: a main plot may absorb many plots). */
 async function mergePlots(env, viewer, body) {
-    requireStaff(viewer);
+    requirePerm(viewer, 'plot.merges');
     const mainId = intField(body?.mainPlotId, 'mainPlotId', { min: 1 });
     const mergingId = intField(body?.mergingPlotId, 'mergingPlotId', { min: 1 });
     if (mainId === mergingId) throw new HttpError(400, 'invalid_field', { field: 'mergingPlotId' });
@@ -264,7 +304,7 @@ async function mergePlots(env, viewer, body) {
 }
 
 async function unmergePlots(env, viewer, id) {
-    requireAdmin(viewer);
+    requirePerm(viewer, 'plot.merges', 'plot.destructive');
     const merge = await one(env.DB, 'SELECT * FROM merges WHERE id = ?1', id);
     if (!merge) throw new HttpError(404, 'not_found');
     await env.DB.batch([
@@ -285,7 +325,7 @@ function streetFields(body, existing) {
 }
 
 async function createStreet(env, viewer, body) {
-    requireStaff(viewer);
+    requirePerm(viewer, 'plot.streets');
     const s = streetFields(body ?? {}, {});
     const [res] = await env.DB.batch([
         env.DB.prepare('INSERT INTO streets (id, name, x1, z1, x2, z2) VALUES ((SELECT MIN(0, COALESCE(MIN(id), 0)) - 1 FROM streets), ?1, ?2, ?3, ?4, ?5)').bind(s.name, s.x1, s.z1, s.x2, s.z2),
@@ -295,7 +335,7 @@ async function createStreet(env, viewer, body) {
 }
 
 async function updateStreet(env, viewer, id, body) {
-    requireStaff(viewer);
+    requirePerm(viewer, 'plot.streets');
     const existing = await one(env.DB, 'SELECT * FROM streets WHERE id = ?1', id);
     if (!existing) throw new HttpError(404, 'not_found');
     const s = streetFields(body ?? {}, existing);
@@ -307,7 +347,7 @@ async function updateStreet(env, viewer, id, body) {
 }
 
 async function deleteStreet(env, viewer, id) {
-    requireAdmin(viewer);
+    requirePerm(viewer, 'plot.streets', 'plot.destructive');
     const existing = await one(env.DB, 'SELECT * FROM streets WHERE id = ?1', id);
     if (!existing) throw new HttpError(404, 'not_found');
     const used = await one(env.DB, 'SELECT COUNT(*) AS n FROM plots WHERE street_id = ?1', id);
@@ -317,7 +357,7 @@ async function deleteStreet(env, viewer, id) {
 }
 
 async function createDistrict(env, viewer, body) {
-    requireStaff(viewer);
+    requirePerm(viewer, 'plot.settings');
     const name = strField(body?.name, 'name', 64);
     if (await one(env.DB, 'SELECT 1 FROM districts WHERE lower(name) = lower(?1)', name)) throw new HttpError(409, 'name_taken');
     const [res] = await env.DB.batch([
@@ -328,7 +368,7 @@ async function createDistrict(env, viewer, body) {
 }
 
 async function updateDistrict(env, viewer, id, body) {
-    requireStaff(viewer);
+    requirePerm(viewer, 'plot.settings');
     const existing = await one(env.DB, 'SELECT * FROM districts WHERE id = ?1', id);
     if (!existing) throw new HttpError(404, 'not_found');
     const name = strField(body?.name, 'name', 64);
@@ -341,7 +381,7 @@ async function updateDistrict(env, viewer, id, body) {
 }
 
 async function deleteDistrict(env, viewer, id) {
-    requireAdmin(viewer);
+    requirePerm(viewer, 'plot.settings', 'plot.destructive');
     const existing = await one(env.DB, 'SELECT * FROM districts WHERE id = ?1', id);
     if (!existing) throw new HttpError(404, 'not_found');
     const used = await one(env.DB, 'SELECT COUNT(*) AS n FROM plots WHERE district_id = ?1', id);
@@ -353,7 +393,7 @@ async function deleteDistrict(env, viewer, id) {
 // ─── audit log ──────────────────────────────────────────────────────────────────
 
 async function listAudit(env, viewer, url) {
-    requireStaff(viewer);
+    requirePerm(viewer, 'portal.audit');
     const entity = url.searchParams.get('entity');
     const id = url.searchParams.get('id');
     const limit = Math.min(Math.max(parseInt(url.searchParams.get('limit') ?? '50', 10) || 50, 1), 200);
@@ -391,7 +431,7 @@ async function companyMappingState(env) {
 }
 
 async function getCompanyMapping(env, viewer) {
-    requireAdmin(viewer);
+    requirePerm(viewer, 'portal.maintenance');
     const s = await companyMappingState(env);
     return {
         status: 200,
@@ -404,7 +444,7 @@ async function getCompanyMapping(env, viewer) {
 }
 
 async function applyCompanyMapping(env, viewer, body) {
-    requireAdmin(viewer);
+    requirePerm(viewer, 'portal.maintenance');
     const s = await companyMappingState(env);
     if (s.game === null) throw new HttpError(409, 'game_data_missing');
     if (!Array.isArray(body?.mappings)) throw new HttpError(400, 'invalid_field', { field: 'mappings' });
@@ -447,6 +487,7 @@ const ROUTES = [
     ['PATCH', /^\/api\/plots\/(-?\d+)$/, (e, v, b, m) => updatePlot(e, v, Number(m[1]), b)],
     ['DELETE', /^\/api\/plots\/(-?\d+)$/, (e, v, b, m) => deletePlot(e, v, Number(m[1]))],
     ['POST', /^\/api\/plots\/(-?\d+)\/transfer$/, (e, v, b, m) => transferPlot(e, v, Number(m[1]), b)],
+    ['PATCH', /^\/api\/units\/(\d+)$/, (e, v, b, m) => updateUnit(e, v, Number(m[1]), b)],
     ['POST', /^\/api\/merges$/, (e, v, b) => mergePlots(e, v, b)],
     ['DELETE', /^\/api\/merges\/(\d+)$/, (e, v, b, m) => unmergePlots(e, v, Number(m[1]))],
     ['POST', /^\/api\/streets$/, (e, v, b) => createStreet(e, v, b)],

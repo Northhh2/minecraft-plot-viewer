@@ -348,3 +348,12 @@ button.control-button:hover { transform: translateY(-3px) scale(1.1); box-shadow
 .plot-rect.project-plot { stroke: #22d3ee !important; stroke-width: 2.5px; stroke-dasharray: 5 3; filter: drop-shadow(0 0 6px rgba(34, 211, 238, 0.8)); }
 
 .plot-rect.permit-plot { stroke: #f97316 !important; stroke-width: 2.5px; stroke-dasharray: 2 3; filter: drop-shadow(0 0 5px rgba(249, 115, 22, 0.85)); }
+
+/* Status bullets: a coloured dot, the label shows on hover/focus */
+.status-dot { position: relative; display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: var(--dot, #9ca3af);
+    box-shadow: 0 0 0 2px rgba(255,255,255,.12); cursor: help; flex: none; vertical-align: middle; }
+.status-dot::after { content: attr(data-label); position: absolute; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%);
+    white-space: nowrap; font-size: .72rem; padding: 2px 8px; border-radius: 6px; background: #111827; color: #f3f4f6;
+    border: 1px solid #4b5563; opacity: 0; pointer-events: none; transition: opacity .12s; z-index: 5; }
+.status-dot:hover::after, .status-dot:focus::after { opacity: 1; }
+.status-dot-label { display: none; }

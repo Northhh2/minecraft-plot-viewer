@@ -2,6 +2,7 @@
 // (GET /api/city). Public, no login.
 import { API_BASE } from './config.js';
 import { state } from './state.js';
+import { renderMine, renderCivic, isOfficial } from './civic.js';
 
 const MOTION_TYPES = ['Zmiana kodeksu', 'Debata', 'Absolutorium', 'Wniosek formalny', 'Wniosek o wybory', 'Odwołanie', 'Budżet', 'Wotum zaufania', 'Komisja', 'Zmiana dodatku', 'Projekt miejski', 'Głosowanie nad zmienną'];
 const PROJECT_STATUS = { draft: 'Szkic', proposed: 'U Rady', approved: 'Zatwierdzony', collecting: 'Zbiórka', completed: 'Ukończony', rejected: 'Odrzucony', cancelled: 'Anulowany' };
@@ -296,10 +297,11 @@ const stepIndex = status => ({ pending_payment: 0, issued: 1, corrections: 1, in
 export function permitCard(p, doc, { showPlot = true } = {}) {
     const current = stepIndex(p.status);
     const done = p.status === 'completed';
-    const stepper = el('div', { class: 'flex gap-1 my-2' }, STEPS.map(([key, label], i) => {
-        const active = current >= 0 && (i < current || (i === current && done) || i === current);
+    const stepper = el('div', { class: 'flex gap-3 my-2 items-center' }, STEPS.map(([key, label], i) => {
+        const active = current >= 0 && i <= current;
         const failed = current < 0;
-        return el('div', { class: 'flex-1 text-center text-xs rounded px-1 py-1', style: `background:${failed ? '#4b5563' : active ? (i === current && !done ? PERMIT_COLORS[p.status] : '#34d399') : '#374151'};color:${active && !failed ? '#111827' : '#d1d5db'}` }, label);
+        const color = failed ? '#4b5563' : active ? (i === current && !done ? PERMIT_COLORS[p.status] : '#34d399') : '#374151';
+        return el('span', { class: 'status-dot', tabindex: '0', title: label, 'aria-label': label, 'data-label': label, style: `--dot:${color}` });
     }));
     const kv = (k, v) => [el('span', { class: 'text-gray-400' }, k), el('span', { class: 'font-medium' }, v)];
     const project = p.projectId != null ? (doc.projects ?? []).find(x => x.id === p.projectId) : null;
@@ -323,7 +325,7 @@ export function permitCard(p, doc, { showPlot = true } = {}) {
     return el('div', { class: 'bg-gray-700 p-3 rounded-md mb-3' },
         el('div', { class: 'flex justify-between items-center gap-2' },
             el('b', {}, showPlot ? [`Pozwolenie #${p.id} · `, plotLink(p.plotId)] : `Pozwolenie #${p.id}`),
-            el('span', { class: 'text-xs px-2 py-0.5 rounded', style: `background:${PERMIT_COLORS[p.status] ?? '#6b7280'};color:#111827` }, PERMIT_STATUS[p.status] ?? p.status)),
+            el('span', { class: 'status-dot', tabindex: '0', title: PERMIT_STATUS[p.status] ?? p.status, 'aria-label': PERMIT_STATUS[p.status] ?? p.status, 'data-label': PERMIT_STATUS[p.status] ?? p.status, style: `--dot:${PERMIT_COLORS[p.status] ?? '#6b7280'}` })),
         stepper, rows, p.notes ? el('p', { class: 'text-sm text-gray-300 mt-2' }, p.notes) : null, inspection, history);
 }
 
@@ -368,7 +370,7 @@ function renderVariables(doc) {
 
 let rerender = null;
 
-const RENDER = { permits: renderPermits, variables: renderVariables, census: renderCensus, positions: renderPositions, citizens: renderCitizens, companies: renderCompanies, projects: renderProjects, council: renderCouncil, elections: renderElections };
+const RENDER = { permits: renderPermits, variables: renderVariables, census: renderCensus, positions: renderPositions, citizens: renderCitizens, companies: renderCompanies, projects: renderProjects, council: renderCouncil, elections: renderElections, mine: renderMine, civic: renderCivic };
 
 let cache = null;
 
@@ -390,7 +392,8 @@ export async function mountCity(root) {
     const show = tab => {
         charts.forEach(c => c.destroy());
         charts = [];
-        const tabs = el('div', { class: 'flex flex-wrap gap-2 mb-3' }, TABS.map(([id, label]) => {
+        const visibleTabs = [...TABS, ...(state.currentUser ? [['mine', 'Moje sprawy (PAL)']] : []), ...(isOfficial() ? [['civic', 'Urząd (CIVIC)']] : [])];
+        const tabs = el('div', { class: 'flex flex-wrap gap-2 mb-3' }, visibleTabs.map(([id, label]) => {
             const b = el('button', { class: `px-3 py-1 rounded-md text-sm ${id === tab ? 'bg-yellow-600 text-gray-900 font-semibold' : 'bg-gray-700 hover:bg-gray-600'}` }, label);
             b.addEventListener('click', () => show(id));
             return b;

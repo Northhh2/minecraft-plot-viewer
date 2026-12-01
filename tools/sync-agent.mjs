@@ -98,7 +98,7 @@ async function sendCommand(command) {
 
 /** Newest complete export per tag. Lines look like: [...] [gov_land_export] <id> <i>/<n> <chunk> */
 function newestExports(lines) {
-    const LINE = /\[(gov_land_export|gov_city_export|trn_metro_export|net_coverage_export)\] (\S+) (\d+)\/(\d+) ?(.*?)\r?$/;
+    const LINE = /\[(gov_land_export|gov_city_export|trn_metro_export|net_coverage_export|gov_queue_export)\] (\S+) (\d+)\/(\d+) ?(.*?)\r?$/;
     const sets = new Map();
     lines.forEach((line, no) => {
         const m = LINE.exec(line);
@@ -156,7 +156,8 @@ const PUSHES = [
     ...(env.LAND_FULL === '1' ? [{ tag: 'gov_land_export', path: '/api/sync/land', key: 'landHash', changed: 'land' }] : []),
     { tag: 'gov_city_export', path: '/api/sync/city', key: 'cityHash' },
     { tag: 'trn_metro_export', path: '/api/sync/metro', key: 'metroHash', changed: 'metro' },
-    { tag: 'net_coverage_export', path: '/api/sync/network', key: 'networkHash' }
+    { tag: 'net_coverage_export', path: '/api/sync/network', key: 'networkHash' },
+    { tag: 'gov_queue_export', path: '/api/sync/company-queue', key: 'companyQueueHash' }
 ];
 
 for (const { tag, path: apiPath, key, changed } of PUSHES) {
@@ -246,6 +247,34 @@ async function runLandDelta(lines) {
 }
 
 if (env.LAND_DELTA !== '0') await runLandDelta(allLines);
+
+// ─── Commands (portal -> game): PAL / CIVIC actions requested in the portal ────────
+// Portal: GET /api/sync/commands -> `scriptevent nb:portal_command_chunk <batch> i/n <json>` -> POST commands-sent.
+// Game: logs [gov_command_result] <batch> i/n <json {id, results:[{id, ok, message}]}>, which is POSTed to /api/sync/command-results.
+async function runCommands(lines) {
+    state.commandResultDone ??= [];
+    for (const g of completeGroups(lines, 'gov_command_result')) {
+        if (state.commandResultDone.includes(g.id)) continue;
+        if (dry) { log(`[dry] would POST command results ${g.id}`); continue; }
+        const r = await portalCall('POST', '/api/sync/command-results', g.doc);
+        log(`command results ${g.id}: HTTP ${r.status}`, r.ok ? `updated ${r.json.updated}` : JSON.stringify(r.json).slice(0, 300));
+        if (r.ok) remember(state.commandResultDone, g.id);
+    }
+    const out = await portalCall('GET', '/api/sync/commands');
+    if (!out.ok || !out.json.commands?.length) return;
+    const commands = out.json.commands;
+    const id = `c${Date.now().toString(36)}`;
+    const json = JSON.stringify({ id, commands }).replace(/ /g, '\\u0020');
+    const total = Math.max(1, Math.ceil(json.length / chunkSize));
+    log(`commands ${id} (portal -> game): ${commands.length} command(s), ${total} chunk(s)${dry ? ' [dry]' : ''}`);
+    if (dry) return;
+    for (let i = 0; i < total; i++) {
+        await sendCommand(`scriptevent nb:portal_command_chunk ${id} ${i + 1}/${total} ${json.slice(i * chunkSize, (i + 1) * chunkSize)}`);
+        await new Promise(r => setTimeout(r, chunkDelay));
+    }
+    await portalCall('POST', '/api/sync/commands-sent', { ids: commands.map(c => c.id) });
+}
+if (env.PORTAL_COMMANDS !== '0') await runCommands(allLines).catch(err => log(`commands: ${err.message}`));
 
 if (env.LAND_FULL === '1' && !dry && (gameChanged.land || state.portalHash === undefined)) {
     // The portal now mirrors the game: remember its export hash so that is not mistaken for a portal-side edit.

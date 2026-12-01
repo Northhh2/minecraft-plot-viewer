@@ -20,6 +20,9 @@ async function authorized(env, request) {
 
 const DENIED = { status: 401, body: { error: 'unauthorized' } };
 
+/** null when the request carries the sync token, otherwise the 401 reply. */
+export async function syncGuard(env, request) { return (await authorized(env, request)) ? null : DENIED; }
+
 async function hashDoc(doc) {
     return sha256Hex(JSON.stringify({ ...doc, exportedAt: undefined }));
 }
@@ -39,7 +42,7 @@ export async function syncLand(env, request, body) {
     if (await getMeta(env.DB, 'sync_land_hash') === hash) return { status: 200, body: { ok: true, unchanged: true } };
 
     // viewer.number is only used for the audit log; null marks the sync agent.
-    const result = await importDoc(env, { number: null, role: 'admin' }, doc, { dryRun: false })
+    const result = await importDoc(env, { number: null }, doc, { dryRun: false })
         .catch(err => err?.status ? { status: err.status, body: err.body } : Promise.reject(err));
     if (result.status === 200) {
         await setMeta(env.DB, 'sync_land_hash', hash);
@@ -76,10 +79,24 @@ export async function syncCity(env, request, body) {
     const current = await env.DB.prepare('SELECT hash FROM city_snapshot WHERE id = 1').first();
     if (current?.hash === hash) return { status: 200, body: { ok: true, unchanged: true } };
 
+    // The game's permission positions drive the portal's permissions (see permissions.js); kept apart so a login does not parse the whole city document.
+    if (Array.isArray(doc.govPositions)) await setMeta(env.DB, 'game_positions', JSON.stringify(doc.govPositions));
     await env.DB.prepare(`INSERT INTO city_snapshot (id, hash, doc, received_at) VALUES (1, ?1, ?2, datetime('now'))
                           ON CONFLICT(id) DO UPDATE SET hash = excluded.hash, doc = excluded.doc, received_at = excluded.received_at`)
         .bind(hash, JSON.stringify(doc)).run();
     return { status: 200, body: { ok: true, citizens: doc.citizens.length, companies: doc.companies.length } };
+}
+
+/** Company applications waiting in the game ({ companyQueue: [{ id, name, legalForm, applicant }] }), exported separately from the city snapshot. */
+export async function syncCompanyQueue(env, request, body) {
+    if (!(await authorized(env, request))) return DENIED;
+    const doc = body?.doc ?? body;
+    if (!Array.isArray(doc?.companyQueue)) return { status: 400, body: { error: 'invalid_document' } };
+    const clean = doc.companyQueue.slice(0, 200)
+        .filter(q => Number.isInteger(q?.id) && Number.isInteger(q?.applicant) && typeof q?.name === 'string')
+        .map(q => ({ id: q.id, name: q.name.slice(0, 64), legalForm: String(q.legalForm ?? 'OTHER').slice(0, 32), applicant: q.applicant }));
+    await setMeta(env.DB, 'company_queue', JSON.stringify(clean));
+    return { status: 200, body: { ok: true, entries: clean.length } };
 }
 
 export async function syncMetro(env, request, body) {
@@ -90,7 +107,7 @@ export async function syncMetro(env, request, body) {
     const hash = await hashDoc(doc);
     if (await getMeta(env.DB, 'sync_metro_hash') === hash) return { status: 200, body: { ok: true, unchanged: true } };
 
-    const result = await importMetroSnapshot(env, { number: null, role: 'admin' }, doc, { dryRun: false, refuseOverwrite: true })
+    const result = await importMetroSnapshot(env, { number: null }, doc, { dryRun: false, refuseOverwrite: true })
         .catch(err => err?.status ? { status: err.status, body: err.body } : Promise.reject(err));
     if (result.status === 200) await setMeta(env.DB, 'sync_metro_hash', hash);
     return result;
@@ -143,7 +160,10 @@ async function readCitySnapshot(db) {
 export async function readCity(db) {
     const row = await readCitySnapshot(db);
     if (!row) return { snapshot: null };
-    const { allowance, ...doc } = row.doc;
+    const { allowance, govPositions, ...doc } = row.doc;
+    if (!Array.isArray(doc.companyQueue)) {
+        try { const q = JSON.parse(await getMeta(db, 'company_queue')); if (Array.isArray(q)) doc.companyQueue = q; } catch { /* not exported yet */ }
+    }
     doc.citizens = (doc.citizens ?? []).map(({ allowance: _a, ...c }) => c);
     // City variables are public, except the allowance parameters (like the rest of the allowance config).
     if (doc.variables) {
