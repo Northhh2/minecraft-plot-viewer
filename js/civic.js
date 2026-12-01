@@ -16,7 +16,7 @@ const ERRORS = {
 };
 
 export const hasPerm = key => !!state.currentUser?.permissions?.includes(key);
-const OFFICIAL = ['civic.citizenship', 'civic.company_queue', 'civic.companies', 'civic.council'];
+const OFFICIAL = ['civic.citizenship', 'civic.company_queue', 'civic.companies', 'civic.council', 'civic.documents'];
 export const isOfficial = () => OFFICIAL.some(hasPerm);
 export const myIdentity = () => Number(state.currentUser?.identifier ?? NaN);
 
@@ -111,6 +111,25 @@ function commandsSection() {
     return section('Polecenia do gry', el('div', { class: 'flex justify-end mb-1' }, el('button', { class: BTN, onclick: draw }, 'Odśwież')), box);
 }
 
+// ─── driver's licences (read-only: issuing and signing needs the game's printer and scanner) ───
+
+const LICENSE_STATUS = { valid: ['Ważne', 'text-green-300'], revoked: ['Unieważnione', 'text-red-300'], unknown: ['Brak rekordu podpisu', 'text-yellow-300'] };
+const licenseLine = l => {
+    const [label, cls] = LICENSE_STATUS[l.status] ?? [l.status, 'text-gray-300'];
+    return [el('b', { class: cls }, label), l.issuedDay != null ? ` · wydane w dniu ${l.issuedDay + 1}` : '', l.expiresDay != null ? ` · ważne do dnia ${l.expiresDay + 1}` : ' · bezterminowo'];
+};
+
+/** Fills `box` with the licences the signed-in viewer may see (own; all holders for civic.documents). */
+async function loadLicenses(box, all) {
+    try {
+        const d = await api('GET', '/api/me/licenses');
+        if (!all) { box.replaceChildren(d.own ? el('p', { class: 'text-sm' }, 'Prawo jazdy: ', licenseLine(d.own)) : empty('Nie masz prawa jazdy (wydaje je urzędnik w grze).')); return; }
+        const list = d.all ?? [];
+        box.replaceChildren(list.length === 0 ? empty('Brak wydanych praw jazdy.') : el('div', { class: 'space-y-1' }, list.map(h =>
+            el('div', { class: 'bg-gray-700 rounded-md px-3 py-1 text-sm' }, `${h.name} (#${h.identityNumber}) — `, licenseLine(h.driversLicense)))));
+    } catch { box.replaceChildren(empty('Nie udało się pobrać licencji.')); }
+}
+
 // ─── PAL: my affairs ─────────────────────────────────────────────────────────────
 
 const CITIZEN_STATUS = ['brak', 'wniosek złożony', 'obywatel', 'wniosek odrzucony'];
@@ -132,7 +151,9 @@ export function renderMine(doc) {
             const v = await ask('Załóż firmę', [{ name: 'name', label: 'Nazwa (max 48 znaków)', type: 'text', max: 48 }, { name: 'legalForm', label: 'Forma prawna', type: 'select', options: names }]);
             if (v?.name) send('company.found', v, 'Wniosek wysłany. Urzędnik rozpatrzy go w grze.');
         } }, 'Załóż firmę'));
-    return [flash, citizenship, companies, commandsSection()];
+    const licenseBox = el('div');
+    loadLicenses(licenseBox, false);
+    return [flash, citizenship, section('Licencje', licenseBox), companies, commandsSection()];
 }
 
 // ─── CIVIC: official ─────────────────────────────────────────────────────────────
@@ -182,6 +203,12 @@ export function renderCivic(doc) {
         parts.push(section('Role w Radzie', citizens.filter(c => c.status === 2).map(c => el('div', { class: 'flex items-center justify-between bg-gray-700 rounded-md px-3 py-1 mb-1 text-sm' },
             `${c.name} — ${ROLE[c.councilRole] ?? '—'}`,
             el('button', { class: BTN, onclick: async () => { const v = await ask(`Rola w Radzie: ${c.name}`, [{ name: 'role', label: 'Rola', type: 'select', options: roles }]); if (v) send('council.role', { identityNumber: c.identityNumber, role: v.role }); } }, 'Zmień')))));
+    }
+
+    if (hasPerm('civic.documents')) {
+        const box = el('div');
+        loadLicenses(box, true);
+        parts.push(section('Prawa jazdy obywateli', box));
     }
 
     parts.push(commandsSection());

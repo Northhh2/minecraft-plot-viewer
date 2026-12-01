@@ -164,7 +164,7 @@ export async function readCity(db) {
     if (!Array.isArray(doc.companyQueue)) {
         try { const q = JSON.parse(await getMeta(db, 'company_queue')); if (Array.isArray(q)) doc.companyQueue = q; } catch { /* not exported yet */ }
     }
-    doc.citizens = (doc.citizens ?? []).map(({ allowance: _a, ...c }) => c);
+    doc.citizens = (doc.citizens ?? []).map(({ allowance: _a, driversLicense: _l, ...c }) => c);
     // City variables are public, except the allowance parameters (like the rest of the allowance config).
     if (doc.variables) {
         const open = d => d.group !== 'allowance';
@@ -189,4 +189,14 @@ export async function readMyAllowance(db, viewer) {
     if (!c?.allowance) return { allowance: null };
     const { earnings, daily, balance, paidTotal, functions } = c.allowance;
     return { allowance: { earnings, daily, balance, paidTotal, functions }, receivedAt: row.receivedAt };
+}
+
+/** Driver's licences (citizen.driversLicense in the city export): `own` for the signed-in citizen, `all` (every holder) only with civic.documents.
+ *  Never part of the public snapshot. */
+export async function readLicenses(db, viewer) {
+    const row = await readCitySnapshot(db);
+    const holders = (row?.doc.citizens ?? []).filter(c => c.driversLicense);
+    const pick = c => ({ identityNumber: c.identityNumber, name: c.name, driversLicense: c.driversLicense });
+    const own = holders.find(c => c.identityNumber === viewer.identityNumber);
+    return { own: own ? pick(own).driversLicense : null, all: viewer.permissions?.includes('civic.documents') ? holders.map(pick) : null, receivedAt: row?.receivedAt ?? null };
 }
