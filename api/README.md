@@ -123,9 +123,11 @@ the agent POSTs them to `/api/sync/command-results`. **Game side**: `GovernmentB
 | `company.delete` | `civic.companies` | `{number}` | the clerk |
 | `company.member` | `civic.companies` | `{number, identityNumber, role: owner\|employee\|remove}` | the clerk |
 | `council.role` | `civic.council` | `{identityNumber, role: chairman\|radny\|none}` | the clerk |
+| `codex.edit` | `civic.codex` | `{code: civil\|criminal\|construction, action: add\|modify\|repeal, id?, content?}` (`id` for modify/repeal, `content` ≤1000 chars for add/modify) | the council member; game checks `gov.council`. Writes straight into the effective codex (no session), bumps its version, `CodexRegistry.applyDirect` |
 
 `legalForm` is a `LegalForm` name of GovernmentBP (no `CITY_TREASURY`). The game should also re-check that `actorIdentity` really holds the clerk
 rights (e.g. owns a licensed CIVIC install) if it wants the portal's permissions to be advisory only.
+The codex is read from `council.codex` of the city export (public, shown in the city modal); editing is the `codex.edit` command above.
 Views read the normal city export: pending citizenship applications are citizens with `status: 1`; the company application queue is read from an
 optional `companyQueue: [{id, name, legalForm, applicant}]` in the city export (until the game exports it the section says so).
 Existing deployments: run `schema.sql` once (adds `game_commands`).

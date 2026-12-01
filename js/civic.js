@@ -16,7 +16,8 @@ const ERRORS = {
 };
 
 export const hasPerm = key => !!state.currentUser?.permissions?.includes(key);
-const OFFICIAL = ['civic.citizenship', 'civic.company_queue', 'civic.companies', 'civic.council'];
+const OFFICIAL = ['civic.citizenship', 'civic.company_queue', 'civic.companies', 'civic.council', 'civic.codex'];
+const CODEX_NAMES = { civil: 'Kodeks cywilny', criminal: 'Kodeks karny', construction: 'Kodeks budowlany' };
 export const isOfficial = () => OFFICIAL.some(hasPerm);
 export const myIdentity = () => Number(state.currentUser?.identifier ?? NaN);
 
@@ -84,6 +85,7 @@ function describe(c) {
         case 'company.delete': return `Usunięcie firmy #${p.number}`;
         case 'company.member': return `Firma #${p.number}: ${{ owner: 'właściciel', employee: 'pracownik', remove: 'usunięcie członka' }[p.role]} — obywatel #${p.identityNumber}`;
         case 'council.role': return `Rada: obywatel #${p.identityNumber} → ${{ chairman: 'przewodniczący', radny: 'radny', none: 'bez roli' }[p.role]}`;
+        case 'codex.edit': return `${CODEX_NAMES[p.code] ?? p.code}: ${{ add: 'nowy paragraf', modify: `zmiana §${p.id}`, repeal: `uchylenie §${p.id}` }[p.action]}${p.content ? ` — ${p.content.slice(0, 60)}` : ''}`;
         default: return c.label;
     }
 }
@@ -182,6 +184,21 @@ export function renderCivic(doc) {
         parts.push(section('Role w Radzie', citizens.filter(c => c.status === 2).map(c => el('div', { class: 'flex items-center justify-between bg-gray-700 rounded-md px-3 py-1 mb-1 text-sm' },
             `${c.name} — ${ROLE[c.councilRole] ?? '—'}`,
             el('button', { class: BTN, onclick: async () => { const v = await ask(`Rola w Radzie: ${c.name}`, [{ name: 'role', label: 'Rola', type: 'select', options: roles }]); if (v) send('council.role', { identityNumber: c.identityNumber, role: v.role }); } }, 'Zmień')))));
+    }
+
+    if (hasPerm('civic.codex')) {
+        const codex = doc.council?.codex ?? {};
+        parts.push(section('Kodeksy', Object.entries(CODEX_NAMES).map(([code, name]) => {
+            const k = codex[code] ?? { version: 1, paragraphs: [] };
+            return el('details', { class: 'bg-gray-700 rounded-md px-3 py-2 mb-2' },
+                el('summary', { class: 'cursor-pointer text-sm font-semibold' }, `${name} (wersja ${k.version}, paragrafów: ${k.paragraphs.length})`),
+                el('div', { class: 'mt-2 space-y-1' }, k.paragraphs.map(p => el('div', { class: 'text-sm flex items-start justify-between gap-2' },
+                    el('span', { class: p.deleted ? 'italic text-gray-500' : '' }, el('b', {}, `§${p.id} `), p.content, p.deleted ? ' (uchylony)' : ''),
+                    p.deleted ? null : el('span', { class: 'flex gap-1 shrink-0' },
+                        el('button', { class: BTN, onclick: async () => { const v = await ask(`${name}: zmień §${p.id}`, [{ name: 'content', label: 'Nowa treść', type: 'text', max: 1000, value: p.content }]); if (v?.content) send('codex.edit', { code, action: 'modify', id: p.id, content: v.content }); } }, 'Zmień'),
+                        el('button', { class: BTN_BAD, onclick: async () => { if (await confirmAsk(`Uchylić §${p.id} (${name})?`)) send('codex.edit', { code, action: 'repeal', id: p.id }); } }, 'Uchyl'))))),
+                el('button', { class: BTN_OK + ' mt-2', onclick: async () => { const v = await ask(`${name}: nowy paragraf`, [{ name: 'content', label: 'Treść', type: 'text', max: 1000 }]); if (v?.content) send('codex.edit', { code, action: 'add', content: v.content }); } }, 'Dodaj paragraf'));
+        })));
     }
 
     parts.push(commandsSection());
