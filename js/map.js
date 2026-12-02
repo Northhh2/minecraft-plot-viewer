@@ -97,6 +97,21 @@ function drawNetwork() {
 /** Metro lines (their compiled route, or straight links between stops when the game could not compile one),
  *  stations as dots, and a legend of the lines. Names and colours come from the game, so they only ever reach
  *  the DOM through textContent / attributes. */
+/** Douglas-Peucker thinning of a route polyline: keeps only the vertices that matter at the given tolerance (in blocks). */
+function simplifyRoute(pts, tol) {
+    if (pts.length < 3) return pts;
+    const [a, b] = [pts[0], pts[pts.length - 1]];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    let idx = -1, max = 0;
+    for (let i = 1; i < pts.length - 1; i++) {
+        const p = pts[i];
+        const d = len < 1e-9 ? Math.hypot(p[0] - a[0], p[1] - a[1]) : Math.abs((b[0] - a[0]) * (a[1] - p[1]) - (a[0] - p[0]) * (b[1] - a[1])) / len;
+        if (d > max) { max = d; idx = i; }
+    }
+    if (max <= tol) return [a, b];
+    return [...simplifyRoute(pts.slice(0, idx + 1), tol).slice(0, -1), ...simplifyRoute(pts.slice(idx), tol)];
+}
+
 /** Turns station points into a right-angled route (horizontal/vertical runs only) whose corners are rounded with radius r. */
 function orthogonalPath(pts, r) {
     // Every station gets one axis (the direction its adjacent segments mostly run in) and the track passes straight through it,
@@ -156,17 +171,37 @@ function drawMetro() {
     const showTip = (e, text) => { dom.tooltip.textContent = text; dom.tooltip.classList.remove('hidden'); moveTooltip(e); };
 
     // A station's point: the middle of its platforms (both sides of a double track collapse into one point on the route).
-    const centreOf = s => {
+    const rawCentre = s => {
         const spots = s.platforms?.length ? s.platforms.map(p => [p[0], p[1]]) : (s.x === null ? [] : [[s.x, s.z]]);
         if (spots.length === 0) return null;
         return [spots.reduce((a, p) => a + p[0], 0) / spots.length + 0.5, spots.reduce((a, p) => a + p[1], 0) / spots.length + 0.5];
     };
 
+    // Stations that are only a few blocks off each other's row/column are snapped onto it (for drawing only), so the right-angled
+    // tracks run straight instead of wobbling through tiny jogs. Markers use the same points, so transfers still coincide.
+    const SNAP = 0;
+    const points = new Map();
+    for (const s of metro.stations) { const c = rawCentre(s); if (c) points.set(s.id, c); }
+    for (const axis of [0, 1]) {
+        const list = [...points.values()].sort((a, b) => a[axis] - b[axis]);
+        let group = [];
+        const flush = () => { if (group.length > 1) { const m = group.reduce((t, p) => t + p[axis], 0) / group.length; group.forEach(p => { p[axis] = m; }); } group = []; };
+        for (const p of list) { if (group.length && p[axis] - group[group.length - 1][axis] > SNAP) flush(); group.push(p); }
+        flush();
+    }
+    const centreOf = s => points.get(s.id) ?? null;
+
     // Each line is ONE track from its first to its last station through the station points (like a transit diagram), whatever the
     // compiled route in the game looks like; circular lines close the loop.
     for (const line of metro.lines) {
-        const centres = line.stationIds.map(id => stations.get(id)).filter(Boolean).map(centreOf).filter(Boolean);
-        if (line.circular && centres.length > 2) centres.push(centres[0]);
+        // The track follows the route the trains really take (the longest compiled polyline), thinned out and squared off;
+        // lines without a compiled route fall back to the station points.
+        const route = (line.segments ?? []).filter(sg => sg.length > 1).sort((a, b) => b.length - a.length)[0];
+        let centres = route ? simplifyRoute(route.map(p => [p[0] + 0.5, p[1] + 0.5]), 6) : [];
+        if (centres.length < 2) {
+            centres = line.stationIds.map(id => stations.get(id)).filter(Boolean).map(centreOf).filter(Boolean);
+            if (line.circular && centres.length > 2) centres.push(centres[0]);
+        }
         const polylines = centres.length > 1 ? [centres] : [];
         const group = make('g', { 'data-line-id': line.id });
 
