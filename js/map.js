@@ -97,6 +97,31 @@ function drawNetwork() {
 /** Metro lines (their compiled route, or straight links between stops when the game could not compile one),
  *  stations as dots, and a legend of the lines. Names and colours come from the game, so they only ever reach
  *  the DOM through textContent / attributes. */
+/** Turns station points into a right-angled route (horizontal/vertical runs only) whose corners are rounded with radius r. */
+function orthogonalPath(pts, r) {
+    const way = [pts[0]];
+    for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1], b = pts[i];
+        const dx = b[0] - a[0], dz = b[1] - a[1];
+        if (Math.abs(dx) > 1e-6 && Math.abs(dz) > 1e-6) {
+            way.push(Math.abs(dx) >= Math.abs(dz) ? [b[0], a[1]] : [a[0], b[1]]);
+        }
+        way.push(b);
+    }
+    // Drop repeated points and collinear middles so only real corners remain.
+    const clean = way.filter((p, i) => i === 0 || Math.hypot(p[0] - way[i - 1][0], p[1] - way[i - 1][1]) > 1e-6);
+    let d = `M${clean[0][0]},${clean[0][1]}`;
+    for (let i = 1; i < clean.length; i++) {
+        const p = clean[i], prev = clean[i - 1], next = clean[i + 1];
+        if (!next) { d += ` L${p[0]},${p[1]}`; continue; }
+        const l1 = Math.hypot(p[0] - prev[0], p[1] - prev[1]), l2 = Math.hypot(next[0] - p[0], next[1] - p[1]);
+        const rr = Math.min(r, l1 / 2, l2 / 2);
+        const u1 = [(p[0] - prev[0]) / l1, (p[1] - prev[1]) / l1], u2 = [(next[0] - p[0]) / l2, (next[1] - p[1]) / l2];
+        d += ` L${p[0] - u1[0] * rr},${p[1] - u1[1] * rr} Q${p[0]},${p[1]} ${p[0] + u2[0] * rr},${p[1] + u2[1] * rr}`;
+    }
+    return d;
+}
+
 function drawMetro() {
     const metro = appData.metro;
     const toggle = document.getElementById('toggle-metro');
@@ -130,12 +155,12 @@ function drawMetro() {
 
         for (const pts of polylines) {
             if (pts.length < 2) continue;
-            const points = pts.map(p => `${p[0]},${p[1]}`).join(' ');
-            const visible = make('polyline', {
-                points, fill: 'none', stroke: line.hex, 'stroke-width': 4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+            const points = orthogonalPath(pts, 8);
+            const visible = make('path', {
+                d: points, fill: 'none', stroke: line.hex, 'stroke-width': 4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
                 'vector-effect': 'non-scaling-stroke', opacity: line.running ? 0.95 : 0.6, 'pointer-events': 'none'
             });
-            const hit = make('polyline', { points, fill: 'none', stroke: 'transparent', 'stroke-width': 14, 'vector-effect': 'non-scaling-stroke', 'pointer-events': 'stroke', style: 'cursor:pointer' });
+            const hit = make('path', { d: points, fill: 'none', stroke: 'transparent', 'stroke-width': 14, 'vector-effect': 'non-scaling-stroke', 'pointer-events': 'stroke', style: 'cursor:pointer' });
             hit.addEventListener('mouseenter', e => showTip(e, `Linia ${line.name}`));
             hit.addEventListener('mousemove', moveTooltip);
             hit.addEventListener('mouseleave', hideTooltip);
