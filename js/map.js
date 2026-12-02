@@ -99,12 +99,29 @@ function drawNetwork() {
  *  the DOM through textContent / attributes. */
 /** Turns station points into a right-angled route (horizontal/vertical runs only) whose corners are rounded with radius r. */
 function orthogonalPath(pts, r) {
+    // Every station gets one axis (the direction its adjacent segments mostly run in) and the track passes straight through it,
+    // so bends always fall between stations: same axis at both ends = a jog halfway, different axes = a single L bend.
+    const n = pts.length, closed = n > 2 && pts[0] === pts[n - 1];
+    const horiz = pts.map((p, i) => {
+        let h = 0, v = 0;
+        for (const j of [i - 1, i + 1]) {
+            let k = j;
+            if (k < 0) k = closed ? n - 2 : -1;
+            if (k >= n) k = closed ? 1 : -1;
+            if (k < 0) continue;
+            h += Math.abs(pts[k][0] - p[0]); v += Math.abs(pts[k][1] - p[1]);
+        }
+        return h >= v;
+    });
+    if (closed) horiz[n - 1] = horiz[0];
     const way = [pts[0]];
-    for (let i = 1; i < pts.length; i++) {
+    for (let i = 1; i < n; i++) {
         const a = pts[i - 1], b = pts[i];
-        const dx = b[0] - a[0], dz = b[1] - a[1];
-        if (Math.abs(dx) > 1e-6 && Math.abs(dz) > 1e-6) {
-            way.push(Math.abs(dx) >= Math.abs(dz) ? [b[0], a[1]] : [a[0], b[1]]);
+        const ha = horiz[i - 1], hb = horiz[i];
+        if (Math.abs(b[0] - a[0]) > 1e-6 && Math.abs(b[1] - a[1]) > 1e-6) {
+            if (ha && hb) { const m = (a[0] + b[0]) / 2; way.push([m, a[1]], [m, b[1]]); }
+            else if (!ha && !hb) { const m = (a[1] + b[1]) / 2; way.push([a[0], m], [b[0], m]); }
+            else way.push(ha ? [b[0], a[1]] : [a[0], b[1]]);
         }
         way.push(b);
     }
@@ -155,7 +172,7 @@ function drawMetro() {
 
         for (const pts of polylines) {
             if (pts.length < 2) continue;
-            const points = orthogonalPath(pts, 8);
+            const points = orthogonalPath(pts, 5);
             const visible = make('path', {
                 d: points, fill: 'none', stroke: line.hex, 'stroke-width': 4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
                 'vector-effect': 'non-scaling-stroke', opacity: line.running ? 0.95 : 0.6, 'pointer-events': 'none'

@@ -297,7 +297,7 @@ const stepIndex = status => ({ pending_payment: 0, issued: 1, corrections: 1, in
 export function permitCard(p, doc, { showPlot = true } = {}) {
     const current = stepIndex(p.status);
     const done = p.status === 'completed';
-    const stepper = el('div', { class: 'flex gap-3 my-2 items-center' }, STEPS.map(([key, label], i) => {
+    const stepper = el('div', { class: 'dot-track' }, STEPS.map(([key, label], i) => {
         const active = current >= 0 && i <= current;
         const failed = current < 0;
         const color = failed ? '#4b5563' : active ? (i === current && !done ? PERMIT_COLORS[p.status] : '#34d399') : '#374151';

@@ -1,3 +1,4 @@
+import './dotTip.js';
 import { state } from './state.js';
 import { getColorForType, escapeHtml } from './utils.js';
 
