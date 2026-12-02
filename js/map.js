@@ -194,15 +194,14 @@ function drawMetro() {
     // Each line is ONE track from its first to its last station through the station points (like a transit diagram), whatever the
     // compiled route in the game looks like; circular lines close the loop.
     for (const line of metro.lines) {
-        // The track follows the route the trains really take (the longest compiled polyline), thinned out and squared off;
-        // lines without a compiled route fall back to the station points.
-        const route = (line.segments ?? []).filter(sg => sg.length > 1).sort((a, b) => b.length - a.length)[0];
-        let centres = route ? simplifyRoute(route.map(p => [p[0] + 0.5, p[1] + 0.5]), 6) : [];
-        if (centres.length < 2) {
-            centres = line.stationIds.map(id => stations.get(id)).filter(Boolean).map(centreOf).filter(Boolean);
+        // The track follows the routes the trains really take (every compiled piece, thinned out and squared off); lines without a
+        // compiled route fall back to the station points.
+        let polylines = (line.segments ?? []).filter(sg => sg.length > 1).map(sg => simplifyRoute(sg.map(p => [p[0] + 0.5, p[1] + 0.5]), 6)).filter(p => p.length > 1);
+        if (polylines.length === 0) {
+            const centres = line.stationIds.map(id => stations.get(id)).filter(Boolean).map(centreOf).filter(Boolean);
             if (line.circular && centres.length > 2) centres.push(centres[0]);
+            polylines = centres.length > 1 ? [centres] : [];
         }
-        const polylines = centres.length > 1 ? [centres] : [];
         const group = make('g', { 'data-line-id': line.id });
 
         for (const pts of polylines) {
