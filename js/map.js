@@ -97,52 +97,6 @@ function drawNetwork() {
 /** Metro lines (their compiled route, or straight links between stops when the game could not compile one),
  *  stations as dots, and a legend of the lines. Names and colours come from the game, so they only ever reach
  *  the DOM through textContent / attributes. */
-/** Collapses tracks that run side by side (closer than 2*d blocks, e.g. the two directions of a double track) into one track along
- *  their middle, and drops the pieces that end up lying on top of another one. */
-function mergeParallel(polys, d) {
-    const dense = polys.map(pl => {
-        const out = [pl[0]];
-        for (let i = 1; i < pl.length; i++) {
-            const a = pl[i - 1], b = pl[i], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1])));
-            for (let k = 1; k <= n; k++) out.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]);
-        }
-        return out;
-    });
-    const key = (x, z) => `${Math.floor(x / d)},${Math.floor(z / d)}`;
-    const grid = new Map();
-    for (const pl of dense) for (const p of pl) { const k = key(p[0], p[1]); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(p); }
-    const near = (p, r) => {
-        const out = [], cx = Math.floor(p[0] / d), cz = Math.floor(p[1] / d), c = Math.ceil(r / d);
-        for (let i = -c; i <= c; i++) for (let j = -c; j <= c; j++) for (const q of grid.get(`${cx + i},${cz + j}`) ?? []) if (Math.hypot(q[0] - p[0], q[1] - p[1]) <= r) out.push(q);
-        return out;
-    };
-    const moved = dense.map(pl => pl.map(p => { const n = near(p, 2 * d); return [n.reduce((t, q) => t + q[0], 0) / n.length, n.reduce((t, q) => t + q[1], 0) / n.length]; }));
-    const kept = [], keptGrid = new Map();
-    for (const pl of moved.sort((a, b) => b.length - a.length)) {
-        const covered = pl.filter(p => (keptGrid.get(key(p[0], p[1])) ?? []).some(q => Math.hypot(q[0] - p[0], q[1] - p[1]) <= 2.5)
-            || [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([i, j]) => (keptGrid.get(`${Math.floor(p[0] / d) + i},${Math.floor(p[1] / d) + j}`) ?? []).some(q => Math.hypot(q[0] - p[0], q[1] - p[1]) <= 2.5))).length;
-        if (kept.length && covered / pl.length > 0.85) continue;
-        kept.push(pl);
-        for (const p of pl) { const k = key(p[0], p[1]); if (!keptGrid.has(k)) keptGrid.set(k, []); keptGrid.get(k).push(p); }
-    }
-    return kept;
-}
-
-/** Douglas-Peucker thinning of a route polyline: keeps only the vertices that matter at the given tolerance (in blocks). */
-function simplifyRoute(pts, tol) {
-    if (pts.length < 3) return pts;
-    const [a, b] = [pts[0], pts[pts.length - 1]];
-    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    let idx = -1, max = 0;
-    for (let i = 1; i < pts.length - 1; i++) {
-        const p = pts[i];
-        const d = len < 1e-9 ? Math.hypot(p[0] - a[0], p[1] - a[1]) : Math.abs((b[0] - a[0]) * (a[1] - p[1]) - (a[0] - p[0]) * (b[1] - a[1])) / len;
-        if (d > max) { max = d; idx = i; }
-    }
-    if (max <= tol) return [a, b];
-    return [...simplifyRoute(pts.slice(0, idx + 1), tol).slice(0, -1), ...simplifyRoute(pts.slice(idx), tol)];
-}
-
 /** Turns station points into a right-angled route (horizontal/vertical runs only) whose corners are rounded with radius r. */
 function orthogonalPath(pts, r) {
     // Every station gets one axis (the direction its adjacent segments mostly run in) and the track passes straight through it,
@@ -210,7 +164,7 @@ function drawMetro() {
 
     // Stations that are only a few blocks off each other's row/column are snapped onto it (for drawing only), so the right-angled
     // tracks run straight instead of wobbling through tiny jogs. Markers use the same points, so transfers still coincide.
-    const SNAP = 0;
+    const SNAP = 7;
     const points = new Map();
     for (const s of metro.stations) { const c = rawCentre(s); if (c) points.set(s.id, c); }
     for (const axis of [0, 1]) {
@@ -225,14 +179,10 @@ function drawMetro() {
     // Each line is ONE track from its first to its last station through the station points (like a transit diagram), whatever the
     // compiled route in the game looks like; circular lines close the loop.
     for (const line of metro.lines) {
-        // The track follows the routes the trains really take (every compiled piece, thinned out and squared off); lines without a
-        // compiled route fall back to the station points.
-        let polylines = mergeParallel((line.segments ?? []).filter(sg => sg.length > 1).map(sg => sg.map(p => [p[0] + 0.5, p[1] + 0.5])), 6).map(p => simplifyRoute(p, 6)).filter(p => p.length > 1);
-        if (polylines.length === 0) {
-            const centres = line.stationIds.map(id => stations.get(id)).filter(Boolean).map(centreOf).filter(Boolean);
-            if (line.circular && centres.length > 2) centres.push(centres[0]);
-            polylines = centres.length > 1 ? [centres] : [];
-        }
+        // One track per line through its station points (the compiled route in the game is ignored); circular lines close the loop.
+        const centres = line.stationIds.map(id => stations.get(id)).filter(Boolean).map(centreOf).filter(Boolean);
+        if (line.circular && centres.length > 2) centres.push(centres[0]);
+        const polylines = centres.length > 1 ? [centres] : [];
         const group = make('g', { 'data-line-id': line.id });
 
         for (const pts of polylines) {
