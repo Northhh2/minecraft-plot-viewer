@@ -119,6 +119,7 @@ function newestExports(lines) {
     for (const [tag, s] of Object.entries(best)) {
         let json = '';
         for (let i = 1; i <= s.total; i++) json += s.parts.get(i);
+        if (tag === 'gov_city_export') json = json.replace(/`/g, ' ');   // compact encoding: a backtick stands for a space
         try { out[tag] = { id: s.id, doc: JSON.parse(json) }; } catch (err) { log(`${tag} ${s.id}: invalid JSON (${err.message})`); }
     }
     return out;
@@ -154,7 +155,6 @@ const found = newestExports(allLines);
 
 const PUSHES = [
     ...(env.LAND_FULL === '1' ? [{ tag: 'gov_land_export', path: '/api/sync/land', key: 'landHash', changed: 'land' }] : []),
-    { tag: 'gov_city_export', path: '/api/sync/city', key: 'cityHash' },
     { tag: 'trn_metro_export', path: '/api/sync/metro', key: 'metroHash', changed: 'metro' },
     { tag: 'net_coverage_export', path: '/api/sync/network', key: 'networkHash' },
     { tag: 'gov_queue_export', path: '/api/sync/company-queue', key: 'companyQueueHash' }
@@ -196,12 +196,36 @@ function completeGroups(lines, tag) {
         if (g.parts.size !== g.total) continue;
         let json = '';
         for (let i = 1; i <= g.total; i++) json += g.parts.get(i);
+        if (tag === 'gov_city_export') json = json.replace(/`/g, ' ');   // compact encoding: a backtick stands for a space
         try { out.push({ id: g.id, doc: JSON.parse(json) }); } catch { log(`${tag} ${g.id}: invalid JSON`); }
     }
     return out;
 }
 
 const remember = (list, id) => { list.push(id); if (list.length > 200) list.splice(0, list.length - 200); };
+
+/** City export: the game logs complete documents and `partial` ones (only the changed sections). Every one is posted in log
+ *  order (the portal merges partials into its snapshot), starting at the newest complete document; ids already sent are skipped. */
+async function runCity(lines) {
+    state.cityDone ??= [];
+    const groups = completeGroups(lines, 'gov_city_export');
+    let start = 0;
+    groups.forEach((g, i) => { if (!g.doc.partial) start = i; });
+    for (const g of groups.slice(start)) {
+        if (state.cityDone.includes(g.id)) continue;
+        if (dry) { log(`[dry] would POST city export ${g.id}${g.doc.partial ? ' (partial)' : ''}`); continue; }
+        const r = await portalCall('POST', '/api/sync/city', { doc: g.doc });
+        if (r.status === 409 && r.json?.error === 'need_full') {
+            // The portal has no snapshot to merge into: ask the game for a complete one.
+            log(`city export ${g.id}: portal needs a complete document, asking the game`);
+            try { await sendCommand('scriptevent nb:sync_export force'); } catch (err) { log(`city export: could not ask the game (${err.message})`); }
+            break;
+        }
+        log(`city export ${g.id}${g.doc.partial ? ` (partial: ${Object.keys(g.doc).filter(k => !['schemaVersion', 'source', 'day', 'partial'].includes(k)).join(', ')})` : ''}: HTTP ${r.status}`, r.ok ? '' : JSON.stringify(r.json).slice(0, 300));
+        if (!r.ok) break;   // keep the order: later partials must not overtake a failed one
+        remember(state.cityDone, g.id);
+    }
+}
 
 async function runLandDelta(lines) {
     state.deltaDone ??= [];
@@ -246,6 +270,7 @@ async function runLandDelta(lines) {
     state.outbox = { id, at: Date.now() };
 }
 
+await runCity(allLines);
 if (env.LAND_DELTA !== '0') await runLandDelta(allLines);
 
 // ─── Commands (portal -> game): PAL / CIVIC actions requested in the portal ────────

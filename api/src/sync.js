@@ -72,8 +72,18 @@ export async function syncLandResult(env, request, body) {
 
 export async function syncCity(env, request, body) {
     if (!(await authorized(env, request))) return DENIED;
-    const doc = body?.doc ?? body;
-    if (doc === null || typeof doc !== 'object' || !Array.isArray(doc.citizens) || !Array.isArray(doc.companies)) {
+    let doc = body?.doc ?? body;
+    if (doc === null || typeof doc !== 'object') return { status: 400, body: { error: 'invalid_document' } };
+    // A partial export carries only the sections that changed in the game (`partial: true`); merge them into the stored snapshot.
+    if (doc.partial === true) {
+        const row = await env.DB.prepare('SELECT doc FROM city_snapshot WHERE id = 1').first();
+        let base = null;
+        try { base = row?.doc ? JSON.parse(row.doc) : null; } catch {}
+        if (!base || !Array.isArray(base.citizens)) return { status: 409, body: { error: 'need_full' } };
+        const { partial, ...sections } = doc;
+        doc = { ...base, ...sections };
+    }
+    if (!Array.isArray(doc.citizens) || !Array.isArray(doc.companies)) {
         return { status: 400, body: { error: 'invalid_document' } };
     }
     const hash = await hashDoc(doc);
