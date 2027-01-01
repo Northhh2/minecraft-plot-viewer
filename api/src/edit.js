@@ -5,6 +5,9 @@
 // the sector is the one with the largest bounding-box overlap. Every write is recorded in audit_log
 // in the same batch as the change. Plots use optimistic locking (`version`).
 //
+// Everything created here is planned until the City Council accepts it in the game; until then a plot can only be edited and
+// deleted. An accepted street keeps its name when it is renamed: the new one is a proposal (`proposed_name`) for the Council.
+//
 // Access is permission based (permissions.js): each route requires the permission matching the game's menu; deleting
 // entities and overriding the overlap check additionally need plot.destructive.
 
@@ -121,13 +124,18 @@ async function resolvePlot(db, input, existing, { force }) {
     return { name, zoningTypeId, x1: minX, z1: minZ, x2: maxX, z2: maxZ, sideX, sideZ, area, value, sectorId, districtId, streetId, buildingNumber };
 }
 
+/** A plot that waits for the City Council has no owner, units, merges or permits. */
+function requireAccepted(plot) {
+    if (plot.planned) throw new HttpError(409, 'plot_planned', { plotId: plot.id });
+}
+
 async function createPlot(env, viewer, body) {
     requirePerm(viewer, 'plot.plots');
     const p = await resolvePlot(env.DB, body ?? {}, null, { force: can(viewer, 'plot.destructive') });
     const [res] = await env.DB.batch([
         env.DB.prepare(
-            `INSERT INTO plots (id, name, zoning_type_id, x1, z1, x2, z2, side_x, side_z, area, value, sector_id, district_id, street_id, building_number)
-             VALUES ((SELECT MIN(0, COALESCE(MIN(id), 0)) - 1 FROM plots), ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)`
+            `INSERT INTO plots (id, name, zoning_type_id, x1, z1, x2, z2, side_x, side_z, area, value, sector_id, district_id, street_id, building_number, planned)
+             VALUES ((SELECT MIN(0, COALESCE(MIN(id), 0)) - 1 FROM plots), ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 1)`
         ).bind(p.name, p.zoningTypeId, p.x1, p.z1, p.x2, p.z2, p.sideX, p.sideZ, p.area, p.value, p.sectorId, p.districtId, p.streetId, p.buildingNumber),
         auditStmt(env.DB, viewer, 'plot', null, 'create', null, p)
     ]);
@@ -180,6 +188,7 @@ async function transferPlot(env, viewer, id, body) {
     requirePerm(viewer, 'plot.owner');
     const plot = await one(env.DB, 'SELECT * FROM plots WHERE id = ?1', id);
     if (!plot) throw new HttpError(404, 'not_found');
+    requireAccepted(plot);
     const version = intField(body?.version, 'version', { min: 1 });
     if (version !== plot.version) throw new HttpError(409, 'version_conflict', { current: mapPlot(plot) });
 
@@ -351,6 +360,8 @@ async function mergePlots(env, viewer, body) {
     const merging = await one(env.DB, 'SELECT * FROM plots WHERE id = ?1', mergingId);
     if (!main) throw new HttpError(400, 'unknown_reference', { field: 'mainPlotId' });
     if (!merging) throw new HttpError(400, 'unknown_reference', { field: 'mergingPlotId' });
+    requireAccepted(main);
+    requireAccepted(merging);
     const mergingIsMain = await one(env.DB, 'SELECT 1 FROM merges WHERE main_plot_id = ?1', mergingId);
     if (main.merged_into !== null || merging.merged_into !== null || mergingIsMain) throw new HttpError(409, 'already_merged');
 
@@ -389,22 +400,25 @@ async function createStreet(env, viewer, body) {
     requirePerm(viewer, 'plot.streets');
     const s = streetFields(body ?? {}, {});
     const [res] = await env.DB.batch([
-        env.DB.prepare('INSERT INTO streets (id, name, x1, z1, x2, z2) VALUES ((SELECT MIN(0, COALESCE(MIN(id), 0)) - 1 FROM streets), ?1, ?2, ?3, ?4, ?5)').bind(s.name, s.x1, s.z1, s.x2, s.z2),
+        env.DB.prepare('INSERT INTO streets (id, name, x1, z1, x2, z2, planned) VALUES ((SELECT MIN(0, COALESCE(MIN(id), 0)) - 1 FROM streets), ?1, ?2, ?3, ?4, ?5, 1)').bind(s.name, s.x1, s.z1, s.x2, s.z2),
         auditStmt(env.DB, viewer, 'street', null, 'create', null, s)
     ]);
-    return { status: 201, body: { street: { id: res.meta.last_row_id, ...s } } };
+    return { status: 201, body: { street: { id: res.meta.last_row_id, ...s, planned: true } } };
 }
 
 async function updateStreet(env, viewer, id, body) {
     requirePerm(viewer, 'plot.streets');
     const existing = await one(env.DB, 'SELECT * FROM streets WHERE id = ?1', id);
     if (!existing) throw new HttpError(404, 'not_found');
-    const s = streetFields(body ?? {}, existing);
+    const wanted = streetFields(body ?? {}, existing);
+    // The old name stays in force until the Council decides; typing it again withdraws the proposal.
+    const proposedName = existing.planned || wanted.name === existing.name ? null : wanted.name;
+    const s = { ...wanted, name: existing.planned ? wanted.name : existing.name };
     await env.DB.batch([
-        env.DB.prepare('UPDATE streets SET name = ?1, x1 = ?2, z1 = ?3, x2 = ?4, z2 = ?5 WHERE id = ?6').bind(s.name, s.x1, s.z1, s.x2, s.z2, id),
-        auditStmt(env.DB, viewer, 'street', id, 'update', existing, s)
+        env.DB.prepare('UPDATE streets SET name = ?1, x1 = ?2, z1 = ?3, x2 = ?4, z2 = ?5, proposed_name = ?6 WHERE id = ?7').bind(s.name, s.x1, s.z1, s.x2, s.z2, proposedName, id),
+        auditStmt(env.DB, viewer, 'street', id, 'update', existing, { ...s, proposedName })
     ]);
-    return { status: 200, body: { street: { id, ...s } } };
+    return { status: 200, body: { street: { id, ...s, planned: !!existing.planned, proposedName } } };
 }
 
 async function deleteStreet(env, viewer, id) {

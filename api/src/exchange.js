@@ -67,7 +67,8 @@ export async function buildExport(db, { allowUnlinked = false } = {}) {
         id: p.id, name: p.name, zoningTypeId: p.zoning_type_id,
         x1: p.x1, z1: p.z1, x2: p.x2, z2: p.z2, sideX: p.side_x, sideZ: p.side_z, area: p.area, value: p.value,
         sectorId: p.sector_id, districtId: p.district_id, streetId: p.street_id, buildingNumber: p.building_number,
-        owner: ref(p.owner_kind, p.owner_number, `plots:${p.id}`), mergedInto: p.merged_into
+        owner: ref(p.owner_kind, p.owner_number, `plots:${p.id}`), mergedInto: p.merged_into,
+        ...(p.planned ? { planned: true } : {})   // only when true, like the game: the hash of the other records stays the same
     }));
     // Units carry no geometry here: the portal does not store it, and GovBP keeps its own units on import.
     const unitsOut = units.map(u => ({
@@ -96,7 +97,8 @@ export async function buildExport(db, { allowUnlinked = false } = {}) {
         zoningTypes: zoning.map(z => ({ id: z.id, name: z.name, pricePer100Blocks: z.price_per_100_blocks, countsForAllowance: z.counts_for_allowance === 1 })),
         districts: districts.map(d => ({ id: d.id, name: d.name })),
         sectors: sectors.map(s => ({ id: s.id, name: s.name, x1: s.x1, z1: s.z1, x2: s.x2, z2: s.z2 })),
-        streets: streets.map(s => ({ id: s.id, name: s.name, x1: s.x1, z1: s.z1, x2: s.x2, z2: s.z2 })),
+        streets: streets.map(s => ({ id: s.id, name: s.name, x1: s.x1, z1: s.z1, x2: s.x2, z2: s.z2,
+            ...(s.planned ? { planned: true } : {}), ...(!s.planned && s.proposed_name ? { proposedName: s.proposed_name } : {}) })),
         plots: plotsOut, units: unitsOut, ownershipHistory: ownershipOut, lottery: lotteryOut, merges: mergesOut,
         settings: { plot_lottery_enabled: !!settings.find(s => s.key === 'plot_lottery_enabled')?.value },
         citizens: citizens.filter(c => c.identity_number !== null).map(c => ({
@@ -231,14 +233,14 @@ export async function importDoc(env, viewer, doc, { dryRun }) {
         for (const z of d.zoningTypes) add('INSERT INTO zoning_types (id, name, price_per_100_blocks, counts_for_allowance) VALUES (?1, ?2, ?3, ?4)', z.id, z.name, z.pricePer100Blocks, z.countsForAllowance ? 1 : 0);
         for (const x of d.districts) add('INSERT INTO districts (id, name) VALUES (?1, ?2)', x.id, x.name);
         for (const s of d.sectors) add('INSERT INTO sectors (id, name, x1, z1, x2, z2) VALUES (?1, ?2, ?3, ?4, ?5, ?6)', s.id, s.name, s.x1, s.z1, s.x2, s.z2);
-        for (const s of d.streets) add('INSERT INTO streets (id, name, x1, z1, x2, z2) VALUES (?1, ?2, ?3, ?4, ?5, ?6)', s.id, s.name, s.x1, s.z1, s.x2, s.z2);
+        for (const s of d.streets) add('INSERT INTO streets (id, name, x1, z1, x2, z2, planned, proposed_name) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)', s.id, s.name, s.x1, s.z1, s.x2, s.z2, s.planned ? 1 : 0, s.proposedName ?? null);
         // mergedInto may point forward, so plots are inserted first and linked afterwards.
         for (const p of d.plots) {
             const [kind, number] = own(p.owner);
             p.sectorId = assignSector(d.sectors, p.x1, p.z1, p.x2, p.z2); // the portal owns sector assignment
-            add(`INSERT INTO plots (id, name, zoning_type_id, x1, z1, x2, z2, side_x, side_z, area, value, sector_id, district_id, street_id, building_number, owner_kind, owner_number)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)`,
-            p.id, p.name, p.zoningTypeId, p.x1, p.z1, p.x2, p.z2, p.sideX, p.sideZ, p.area, p.value, p.sectorId, p.districtId, p.streetId, p.buildingNumber, kind, number);
+            add(`INSERT INTO plots (id, name, zoning_type_id, x1, z1, x2, z2, side_x, side_z, area, value, sector_id, district_id, street_id, building_number, owner_kind, owner_number, planned)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)`,
+            p.id, p.name, p.zoningTypeId, p.x1, p.z1, p.x2, p.z2, p.sideX, p.sideZ, p.area, p.value, p.sectorId, p.districtId, p.streetId, p.buildingNumber, kind, number, p.planned ? 1 : 0);
         }
         for (const p of d.plots) if (p.mergedInto !== null) add('UPDATE plots SET merged_into = ?1 WHERE id = ?2', p.mergedInto, p.id);
         for (const u of d.units) {

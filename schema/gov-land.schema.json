@@ -57,7 +57,9 @@
     "street": {
       "allOf": [{ "$ref": "#/$defs/rect" }],
       "required": ["id", "name"],
-      "properties": { "id": { "type": "integer" }, "name": { "type": "string", "maxLength": 64 } }
+      "properties": { "id": { "type": "integer" }, "name": { "type": "string", "maxLength": 64 },
+        "planned": { "type": "boolean", "description": "waits for the City Council" },
+        "proposedName": { "type": ["string", "null"], "description": "a new name that waits for the City Council" } }
     },
     "citizen": {
       "type": "object", "required": ["number", "name", "role"],
@@ -94,6 +96,7 @@
         "buildingNumber": { "type": ["string", "null"] },
         "owner": { "$ref": "#/$defs/ownerRef" },
         "mergedInto": { "type": ["integer", "null"] },
+        "planned": { "type": "boolean", "description": "waits for the City Council; no owner, units, merges or permits until then" },
         "version": { "type": "integer", "description": "optimistic lock, portal only" }
       }
     },

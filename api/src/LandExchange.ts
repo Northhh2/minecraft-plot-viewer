@@ -20,12 +20,15 @@ export interface XZRect { x1: number; z1: number; x2: number; z2: number }
 export interface ZoningTypeRec { id: number; name: string; pricePer100Blocks: number; countsForAllowance: boolean }
 export interface NamedRec { id: number; name: string }
 export interface SectorRec extends XZRect { id: number; name: string }
-export interface StreetRec extends XZRect { id: number; name: string }
+/** `planned`: waits for the City Council, only ever `true`; `proposedName`: a new name that waits for it. Only the game decides. */
+export interface StreetRec extends XZRect { id: number; name: string; planned?: true; proposedName?: string }
 export interface PlotRec extends XZRect {
     id: number; name: string; zoningTypeId: number | null;
     sideX: number; sideZ: number; area: number; value: number;
     sectorId: number | null; districtId: number | null; streetId: number | null;
     buildingNumber: string | null; owner: OwnerRef | null; mergedInto: number | null;
+    /** Waits for the City Council; only ever `true`, an accepted plot doesn't have it. Only the game decides. */
+    planned?: true;
 }
 export interface UnitRec extends XZRect {
     id: number; plotId: number; unitNumber: string; stairwell: string; floor: number;
@@ -235,7 +238,9 @@ export function parseImport(raw: unknown, ctx: ImportContext): ImportReport {
     if (streets) {
         data.streets = uniqueIds(streets.map((r, i) => ({
             id: id(r, `Ulica [${i}]`), name: String(r.name ?? "").trim().slice(0, 64),
-            x1: num(r.x1, `Ulica [${i}]`, "x1"), z1: num(r.z1, `Ulica [${i}]`, "z1"), x2: num(r.x2, `Ulica [${i}]`, "x2"), z2: num(r.z2, `Ulica [${i}]`, "z2")
+            x1: num(r.x1, `Ulica [${i}]`, "x1"), z1: num(r.z1, `Ulica [${i}]`, "z1"), x2: num(r.x2, `Ulica [${i}]`, "x2"), z2: num(r.z2, `Ulica [${i}]`, "z2"),
+            ...(r.planned === true ? { planned: true as const } : {}),
+            ...(r.planned !== true && typeof r.proposedName === "string" && r.proposedName.trim() !== "" ? { proposedName: r.proposedName.trim().slice(0, 64) } : {})
         })), "Ulice");
     }
     for (const [label, items] of [["Typy stref", data.zoningTypes], ["Dzielnice", data.districts], ["Sektory", data.sectors], ["Ulice", data.streets]] as const) {
@@ -270,7 +275,8 @@ export function parseImport(raw: unknown, ctx: ImportContext): ImportReport {
                 streetId: fk(r.streetId, "streetId", data.streets),
                 buildingNumber: nullableStr(r.buildingNumber),
                 owner: owner(r.owner, w),
-                mergedInto: r.mergedInto === null || r.mergedInto === undefined ? null : (toInt(r.mergedInto) ?? 0)
+                mergedInto: r.mergedInto === null || r.mergedInto === undefined ? null : (toInt(r.mergedInto) ?? 0),
+                ...(r.planned === true ? { planned: true as const } : {})
             };
         }), "Działki");
         const names = new Set<string>();

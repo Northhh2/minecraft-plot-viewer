@@ -331,7 +331,7 @@ function drawStreets() {
             rect.setAttribute('y', segment.z1);
             rect.setAttribute('width', segment.width);
             rect.setAttribute('height', segment.height);
-            rect.setAttribute('class', 'street-rect');
+            rect.setAttribute('class', segment.planned ? 'street-rect planned-street' : 'street-rect');
             streetGroup.appendChild(rect);
         });
 
@@ -351,7 +351,7 @@ function drawStreets() {
         });
 
         streetGroup.addEventListener('mouseenter', (e) => {
-            dom.tooltip.innerHTML = `<div class="font-semibold">${escapeHtml(streetName)}</div>`;
+            dom.tooltip.innerHTML = `<div class="font-semibold">${escapeHtml(streetName)}</div>${segments.every(s => s.planned) ? '<div class="text-xs text-gray-300">Planowana</div>' : ''}`;
             dom.tooltip.classList.remove('hidden');
             moveTooltip(e);
             streetGroup.querySelectorAll('.street-rect').forEach(r => {
@@ -388,11 +388,11 @@ function drawPlots() {
         const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
         rect.setAttribute('x', plot.x1); rect.setAttribute('y', plot.z1);
         rect.setAttribute('width', plot.width); rect.setAttribute('height', plot.height);
-        rect.setAttribute('class', 'plot-rect');
+        rect.setAttribute('class', plot.planned ? 'plot-rect planned-plot' : 'plot-rect');
         
         const isOwned = plot.owner && plot.owner.trim() !== '' && plot.owner.toLowerCase().trim() !== 'skarb miasta';
         rect.style.fill = getColorForType(plot.type);
-        rect.style.stroke = plot.status === 'pending' ? '#facc15' : (isOwned ? '#ef4444' : '#22c55e');
+        rect.style.stroke = plot.planned ? '#e5e7eb' : plot.status === 'pending' ? '#facc15' : (isOwned ? '#ef4444' : '#22c55e');
 
         const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
         text.setAttribute('x', plot.x1 + plot.width / 2);

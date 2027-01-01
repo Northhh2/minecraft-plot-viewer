@@ -13,6 +13,17 @@ Then set `API_BASE` in `js/config.js` to the Worker URL.
 
 `schema.sql` uses `IF NOT EXISTS`, so re-running it after an update only adds new tables.
 
+## Planned plots and streets (City Council)
+A new plot or street is *planned* until the City Council accepts it in the game (a rejected one is removed there and here). The portal only creates and
+shows the state: `planned` on plots and streets, `proposedName` on an accepted street whose new name waits (the old one stays in force). A planned plot can
+be edited and deleted; transfers and merges answer 409 `plot_planned`.
+
+Existing deployments: run `migrate-planned.sql` **once, before** deploying the Worker (everything already stored counts as accepted):
+```
+npx wrangler d1 execute plot-portal --remote --file=migrate-planned.sql
+npx wrangler deploy
+```
+
 ## Local development (no Cloudflare account)
 ```
 cd tools && node dev-server.mjs                      # http://localhost:8787, dev login: identifier 1, PIN 12345678

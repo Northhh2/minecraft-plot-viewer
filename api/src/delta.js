@@ -31,8 +31,8 @@ const SALE_LABEL = 'Sprzedaż';
 
 /** The fields a person can actually change (the rest is derived and may legitimately differ between the two sides). */
 const STATE_FIELDS = {
-    plots: ['name', 'zoningTypeId', 'x1', 'z1', 'x2', 'z2', 'districtId', 'streetId', 'buildingNumber', 'owner', 'mergedInto', 'sectorId'],
-    streets: ['name', 'x1', 'z1', 'x2', 'z2'],
+    plots: ['name', 'zoningTypeId', 'x1', 'z1', 'x2', 'z2', 'districtId', 'streetId', 'buildingNumber', 'owner', 'mergedInto', 'sectorId', 'planned'],
+    streets: ['name', 'x1', 'z1', 'x2', 'z2', 'planned', 'proposedName'],
     districts: ['name'],
     zoningTypes: ['name', 'pricePer100Blocks', 'countsForAllowance'],
     lottery: ['amount', 'paid'],
@@ -266,20 +266,21 @@ export async function applyGameDelta(db, delta, { force = false } = {}) {
             case 'districts':
                 return add(`${set}:${rec.id}`, p('INSERT INTO districts (id, name) VALUES (?1, ?2) ON CONFLICT(id) DO UPDATE SET name = excluded.name', rec.id, rec.name));
             case 'streets':
-                return add(`${set}:${rec.id}`, p(`INSERT INTO streets (id, name, x1, z1, x2, z2) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                    ON CONFLICT(id) DO UPDATE SET name = excluded.name, x1 = excluded.x1, z1 = excluded.z1, x2 = excluded.x2, z2 = excluded.z2`,
-                    rec.id, rec.name, rec.x1, rec.z1, rec.x2, rec.z2));
+                return add(`${set}:${rec.id}`, p(`INSERT INTO streets (id, name, x1, z1, x2, z2, planned, proposed_name) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                    ON CONFLICT(id) DO UPDATE SET name = excluded.name, x1 = excluded.x1, z1 = excluded.z1, x2 = excluded.x2, z2 = excluded.z2,
+                      planned = excluded.planned, proposed_name = excluded.proposed_name`,
+                    rec.id, rec.name, rec.x1, rec.z1, rec.x2, rec.z2, rec.planned ? 1 : 0, rec.proposedName ?? null));
             case 'plots': {
                 const [kind, number] = own(rec.owner ?? null);
                 const sectorId = assignSector(sectors, rec.x1, rec.z1, rec.x2, rec.z2);   // the portal owns sector assignment
                 return add(`${set}:${rec.id}`,
-                    p(`INSERT INTO plots (id, name, zoning_type_id, x1, z1, x2, z2, side_x, side_z, area, value, sector_id, district_id, street_id, building_number, owner_kind, owner_number)
-                       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+                    p(`INSERT INTO plots (id, name, zoning_type_id, x1, z1, x2, z2, side_x, side_z, area, value, sector_id, district_id, street_id, building_number, owner_kind, owner_number, planned)
+                       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
                        ON CONFLICT(id) DO UPDATE SET name = excluded.name, zoning_type_id = excluded.zoning_type_id, x1 = excluded.x1, z1 = excluded.z1, x2 = excluded.x2, z2 = excluded.z2,
                          side_x = excluded.side_x, side_z = excluded.side_z, area = excluded.area, value = excluded.value, sector_id = excluded.sector_id,
                          district_id = excluded.district_id, street_id = excluded.street_id, building_number = excluded.building_number,
-                         owner_kind = excluded.owner_kind, owner_number = excluded.owner_number, version = plots.version + 1, updated_at = datetime('now')`,
-                    rec.id, rec.name, rec.zoningTypeId ?? null, rec.x1, rec.z1, rec.x2, rec.z2, rec.sideX, rec.sideZ, rec.area, rec.value, sectorId, rec.districtId ?? null, rec.streetId ?? null, rec.buildingNumber ?? null, kind, number),
+                         owner_kind = excluded.owner_kind, owner_number = excluded.owner_number, planned = excluded.planned, version = plots.version + 1, updated_at = datetime('now')`,
+                    rec.id, rec.name, rec.zoningTypeId ?? null, rec.x1, rec.z1, rec.x2, rec.z2, rec.sideX, rec.sideZ, rec.area, rec.value, sectorId, rec.districtId ?? null, rec.streetId ?? null, rec.buildingNumber ?? null, kind, number, rec.planned ? 1 : 0),
                     p('UPDATE plots SET merged_into = ?1 WHERE id = ?2', rec.mergedInto ?? null, rec.id));
             }
             case 'units': {

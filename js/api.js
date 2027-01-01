@@ -56,7 +56,7 @@ export function snapshotToAppData(s) {
         x1: Math.min(p.x1, p.x2), z1: Math.min(p.z1, p.z2), x2: Math.max(p.x1, p.x2), z2: Math.max(p.z1, p.z2),
         width: Math.abs(p.x2 - p.x1) + 1, height: Math.abs(p.z2 - p.z1) + 1,
         area: String(p.area), value: String(p.value),
-        owner: TREASURY, status: 'owned',
+        owner: TREASURY, status: 'owned', planned: !!p.planned,
         district: districts.get(p.districtId)?.name ?? '',
         street: streetsById.get(p.streetId)?.name ?? '',
         buildingNumber: p.buildingNumber ?? '',
@@ -110,7 +110,8 @@ export function snapshotToAppData(s) {
 
     const streets = s.streets.map(st => ({
         id: st.id, name: st.name, x1: Math.min(st.x1, st.x2), z1: Math.min(st.z1, st.z2),
-        width: Math.abs(st.x2 - st.x1) + 1, height: Math.abs(st.z2 - st.z1) + 1
+        width: Math.abs(st.x2 - st.x1) + 1, height: Math.abs(st.z2 - st.z1) + 1,
+        planned: !!st.planned, proposedName: st.proposedName ?? null
     }));
 
     return {

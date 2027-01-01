@@ -16,6 +16,7 @@ let isAnimatingModal = false;
 
 // --- Helper Functions ---
 function getPlotStatusInfo(plot) {
+    if (plot.planned) return { text: 'Planowana, czeka na decyzję Rady', color: 'text-gray-300', isOwned: false };
     if (plot.status === 'pending') {
         return { text: 'W trakcie zmiany własności', color: 'text-yellow-400', isOwned: true };
     }
@@ -380,9 +381,9 @@ function renderPlotContent(plot) {
         lotteryBadgeHTML = createDonorBadgeHTML(lotteryWin.winner);
     }
 
-    return `<div><h3 class="text-2xl font-bold ${status.isOwned ? 'text-red-400' : 'text-green-400'}">${esc(plot.name)}</h3><p class="text-gray-400 text-sm">ID: ${esc(plot.fullId)}</p><p class="text-gray-400 text-sm">${address}</p></div>
+    return `<div><h3 class="text-2xl font-bold ${plot.planned ? 'text-gray-200' : status.isOwned ? 'text-red-400' : 'text-green-400'}">${esc(plot.name)}</h3><p class="text-gray-400 text-sm">ID: ${esc(plot.fullId)}</p><p class="text-gray-400 text-sm">${address}</p>${plot.planned ? `<p class="text-sm ${status.color}">${status.text}</p>` : ''}</div>
         <div class="space-y-3">
-            ${createOwnerCardHTML(ownerInfo)}
+            ${plot.planned ? '' : createOwnerCardHTML(ownerInfo)}
             ${lotteryBadgeHTML}
             <div class="m-kv">
                 <span class="text-gray-400">Typ:</span><span class="font-medium flex items-center clickable" data-plot-type="${esc(plot.type)}">${typeColorDot} ${esc(plot.type || 'Brak')}</span>
@@ -611,7 +612,11 @@ function renderStreetContent(streetName) {
     if (!street) return '<p>Nie znaleziono ulicy.</p>';
     const plotsOnStreet = allPlots.filter(p => p.street === streetName);
     const length = street.width > street.height ? street.width : street.height;
-    return `<div><h3 class="text-2xl font-bold text-blue-400">${esc(streetName)}</h3></div>
+    const segments = streets.filter(s => s.name === streetName);
+    const proposed = [...new Set(segments.map(s => s.proposedName).filter(Boolean))];
+    const waits = segments.every(s => s.planned) ? 'Planowana, czeka na decyzję Rady'
+        : proposed.length ? `Nowa nazwa czeka na decyzję Rady: ${esc(proposed.join(', '))}` : '';
+    return `<div><h3 class="text-2xl font-bold text-blue-400">${esc(streetName)}</h3>${waits ? `<p class="text-sm text-gray-300">${waits}</p>` : ''}</div>
         <div class="m-kv">
             <span>Długość:</span><span class="font-medium">${length} m</span>
             <span>Liczba działek:</span><span class="font-medium">${plotsOnStreet.length}</span></div>
@@ -648,7 +653,7 @@ function createPlotListItemHTML(plot) {
     return `<div data-plot-name="${esc(plot.name)}" class="bg-gray-700 p-2 rounded-md hover:bg-gray-600 cursor-pointer transition-colors">
         <div class="font-semibold text-purple-400">${esc(plot.name)} (${esc(plot.area)} m²)</div>
         <div class="text-xs text-gray-400">${esc(plot.fullId)}</div>
-        <div class="text-xs text-gray-400">Właściciel: <span class="font-medium text-gray-200">${esc(plot.owner || 'Brak')}</span></div>
+        ${plot.planned ? '' : `<div class="text-xs text-gray-400">Właściciel: <span class="font-medium text-gray-200">${esc(plot.owner || 'Brak')}</span></div>`}
         <div class="text-xs ${status.color}">${status.text}</div></div>`;
 }
 
@@ -957,7 +962,7 @@ function setupLottery() {
     const legalEntityOwners = new Set(allOwners.filter(o => o.type === 'prawna' && !o.name.toLowerCase().includes('skarb miasta')).map(o => o.name));
     
     state.eligibleForLottery = allPlots.filter(plot => {
-        if (lotteryHistoryPlots.has(plot.name)) return false;
+        if (plot.planned || lotteryHistoryPlots.has(plot.name)) return false;
         
         const lastPaidTransaction = [...plot.history].reverse().find(t => t.paid);
         if (!lastPaidTransaction || lastPaidTransaction.type !== 'Darowizna') return false;

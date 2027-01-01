@@ -12,7 +12,7 @@ export const mapPlot = p => ({
     sectorId: p.sector_id, districtId: p.district_id, streetId: p.street_id,
     buildingNumber: p.building_number,
     owner: owner(p.owner_kind, p.owner_number),
-    mergedInto: p.merged_into, version: p.version
+    mergedInto: p.merged_into, planned: !!p.planned, version: p.version
 });
 
 // Transaction values and lottery amounts are confidential: only holders of the matching game permission see them.
@@ -73,7 +73,7 @@ export async function buildSnapshot(db, viewer = null) {
         zoningTypes: zoning.map(z => ({ id: z.id, name: z.name, pricePer100Blocks: z.price_per_100_blocks, countsForAllowance: z.counts_for_allowance === 1 })),
         districts: districts.map(d => ({ id: d.id, name: d.name })),
         sectors: sectors.map(s => ({ id: s.id, name: s.name, x1: s.x1, z1: s.z1, x2: s.x2, z2: s.z2 })),
-        streets: streets.map(s => ({ id: s.id, name: s.name, x1: s.x1, z1: s.z1, x2: s.x2, z2: s.z2 })),
+        streets: streets.map(s => ({ id: s.id, name: s.name, x1: s.x1, z1: s.z1, x2: s.x2, z2: s.z2, planned: !!s.planned, proposedName: s.proposed_name ?? null })),
         citizens: citizens.map(c => ({
             number: c.number, identityNumber: c.identity_number, name: c.name,
             age: c.age, profession: c.profession, photoUrl: c.photo_url, official: c.perm_count > 0

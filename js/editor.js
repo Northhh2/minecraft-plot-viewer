@@ -61,6 +61,7 @@ function describeError(err) {
     switch (d.error) {
         case 'version_conflict': return 'Ktoś inny zmienił ten element w międzyczasie. Odśwież stronę i spróbuj ponownie.';
         case 'overlap': return `Nachodzi na inne działki: ${d.with.join(', ')}.${can('plot.destructive') ? ' Możesz zaznaczyć „Ignoruj kolizje”.' : ''}`;
+        case 'plot_planned': return 'Ta działka czeka na decyzję Rady. Do tego czasu można ją tylko edytować lub usunąć.';
         case 'name_taken': return 'Ta nazwa jest już zajęta.';
         case 'invalid_field': return `Niepoprawna wartość pola: ${FIELD_LABELS[d.field] ?? d.field}. Teksty nie mogą zawierać znaków < > & " ' \``;
         case 'unknown_reference': return `Wybrana wartość nie istnieje: ${FIELD_LABELS[d.field] ?? d.field}.`;
@@ -486,7 +487,7 @@ function openMergeForm(plot = null) {
     const records = appData.mergeRecords ?? [];
     const absorbed = new Set(records.map(m => m.mergingName));   // already merged into another plot
     const mains = new Set(records.map(m => m.mainName));
-    const free = p => !absorbed.has(p.name);
+    const free = p => !absorbed.has(p.name) && !p.planned;
     const byName = new Map(appData.allPlots.map(p => [p.dbId, p]));
     const items = (pred, exclude = []) => plotItems(exclude).filter(i => pred(byName.get(i.key)));
     openDialog({
@@ -533,7 +534,7 @@ function openStreetForm(segment) {
         title: segment ? `Edytuj odcinek ulicy: ${segment.name}` : 'Nowa ulica / odcinek',
         pick: { fields: ['x1', 'z1', 'x2', 'z2'] },
         preview: areaPreview,
-        fields: [{ name: 'name', label: 'Nazwa (max 64 znaki)', type: 'text', required: true, value: segment?.name }, ...coordFields(rect)],
+        fields: [{ name: 'name', label: 'Nazwa (max 64 znaki)', type: 'text', required: true, value: segment?.proposedName ?? segment?.name, hint: segment && !segment.planned ? ' Nowa nazwa zacznie obowiązywać po decyzji Rady.' : '' }, ...coordFields(rect)],
         onSubmit: async v => {
             await (segment ? request('PATCH', `/api/streets/${segment.id}`, v) : request('POST', '/api/streets', v));
             reload();
@@ -575,8 +576,8 @@ export function editorButtonsHTML(kind, data) {
     let buttons = '';
     if (kind === 'plot') {
         buttons = (can('plot.plots') ? btn('plot-edit', data.dbId, 'Edytuj') : '')
-            + (can('plot.owner') ? btn('plot-transfer', data.dbId, 'Przekaż własność') + btn('plot-order', data.dbId, 'Zlecenie płatności') : '')
-            + (can('plot.merges') ? btn('plot-merge', data.dbId, 'Połącz z inną') : '')
+            + (can('plot.owner') && !data.planned ? btn('plot-transfer', data.dbId, 'Przekaż własność') + btn('plot-order', data.dbId, 'Zlecenie płatności') : '')
+            + (can('plot.merges') && !data.planned ? btn('plot-merge', data.dbId, 'Połącz z inną') : '')
             + (can('plot.plots') && can('plot.destructive') ? btn('plot-delete', data.dbId, 'Usuń', true) : '');
     } else if (kind === 'local') {
         if (can('plot.units')) buttons = btn('local-edit', data.dbId, 'Edytuj lokal');

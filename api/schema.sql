@@ -30,7 +30,10 @@ CREATE TABLE IF NOT EXISTS sectors (
 CREATE TABLE IF NOT EXISTS streets (
     id   INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
-    x1 INTEGER NOT NULL, z1 INTEGER NOT NULL, x2 INTEGER NOT NULL, z2 INTEGER NOT NULL
+    x1 INTEGER NOT NULL, z1 INTEGER NOT NULL, x2 INTEGER NOT NULL, z2 INTEGER NOT NULL,
+    -- The City Council decides in the game: 1 = waits for its vote; proposed_name = a new name that waits for it.
+    planned       INTEGER NOT NULL DEFAULT 0,
+    proposed_name TEXT
 );
 
 -- Identity numbers come from GovBP (nb_identity). NULL until linked to a player.
@@ -81,6 +84,7 @@ CREATE TABLE IF NOT EXISTS plots (
     owner_kind      TEXT CHECK (owner_kind IN ('citizen','company')),
     owner_number    INTEGER,
     merged_into     INTEGER REFERENCES plots(id),
+    planned         INTEGER NOT NULL DEFAULT 0,   -- 1 = waits for the City Council (decided in the game)
     version         INTEGER NOT NULL DEFAULT 1,
     updated_at      TEXT NOT NULL DEFAULT (datetime('now'))
 );
